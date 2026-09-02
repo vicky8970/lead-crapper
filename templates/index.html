@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Software Lead Scraper — Live B2B Intelligence</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0b0f19; color: #e2e8f0; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        .glass-panel { background: rgba(17, 24, 39, 0.75); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+        .glow-border:focus-within { border-color: #3b82f6; box-shadow: 0 0 15px rgba(59, 130, 246, 0.3); }
+        .pulse-dot { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+        /* Custom scrollbars */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Top Navigation Header -->
+    <header class="glass-panel sticky top-0 z-50 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
+                <i class="fa-solid me-0 fa-radar text-white text-lg"></i>
+            </div>
+            <div>
+                <h1 class="text-lg font-bold text-white tracking-wide">LeadScraper AI <span class="text-xs bg-blue-500/20 text-blue-400 font-mono px-2 py-0.5 rounded border border-blue-500/30">PRO</span></h1>
+                <p class="text-xs text-slate-400">Real-Time Software & Website Development Company Intelligence</p>
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-4">
+            <div id="statusBadge" class="hidden items-center space-x-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs font-mono text-slate-300">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 pulse-dot"></span>
+                <span id="statusText">IDLE</span>
+            </div>
+            <a href="/api/download/xlsx" id="btnExportXlsx" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition flex items-center space-x-2 shadow-lg shadow-emerald-600/20">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>Export Excel</span>
+            </a>
+            <a href="/api/download/csv" id="btnExportCsv" class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition flex items-center space-x-2">
+                <i class="fa-solid fa-file-csv"></i>
+                <span>Export CSV</span>
+            </a>
+            <button onclick="clearData()" id="btnClear" class="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 border border-rose-500/30 text-xs font-medium transition flex items-center space-x-1.5">
+                <i class="fa-solid fa-trash-can"></i>
+                <span>Clear All Data</span>
+            </button>
+        </div>
+    </header>
+
+
+    <!-- Main Content Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+
+        <!-- Search & Control Panel -->
+        <div class="glass-panel rounded-2xl p-6 shadow-2xl relative overflow-hidden">
+            <div class="absolute -right-20 -top-20 w-60 h-60 bg-blue-600/10 rounded-full blur-3xl pointer-events-none"></div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+
+                <!-- Target Industry -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-400 mb-1.5">Target Industry / Niche</label>
+                    <select id="industrySelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+                        <option value="Software & Website Development Companies">Website & Software Development Companies</option>
+                        <option value="IT Services & Cloud Consulting Firms">IT Services & Cloud Consulting Firms</option>
+                        <option value="SaaS & Custom App Development Companies">SaaS & Mobile App Development Companies</option>
+                    </select>
+                </div>
+
+                <!-- Country Selector -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-400 mb-1.5">Country</label>
+                    <select id="countrySelect" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500" onchange="onCountryChange()">
+                        <option value="USA">🇺🇸 United States (USA)</option>
+                        <option value="Israel">🇮🇱 Israel</option>
+                        <option value="India">🇮🇳 India</option>
+                        <option value="United Kingdom">🇬🇧 United Kingdom</option>
+                        <option value="Canada">🇨🇦 Canada</option>
+                        <option value="Australia">🇦🇺 Australia</option>
+                        <option value="Germany">🇩🇪 Germany</option>
+                    </select>
+                </div>
+
+                <!-- City Selector / Custom City -->
+                <div>
+                    <label class="block text-xs font-medium text-slate-400 mb-1.5">City (Select or Type Custom)</label>
+                    <div class="relative">
+                        <input type="text" id="cityInput" list="cityList" placeholder="e.g. Tel Aviv, New York, Bangalore..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                        <datalist id="cityList">
+                            <!-- Populated dynamically via JS -->
+                        </datalist>
+                    </div>
+                </div>
+
+                <!-- Action Button -->
+                <div class="flex space-x-2">
+                    <button id="btnStartScrape" onclick="startScraping()" class="flex-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition shadow-lg shadow-blue-600/30 flex items-center justify-center space-x-2">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Start Real-Time Scrape</span>
+                    </button>
+                    <button id="btnStopScrape" onclick="stopScraping()" disabled class="bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 border border-rose-500/30 font-medium py-2.5 px-3 rounded-xl text-sm transition disabled:opacity-40 disabled:cursor-not-allowed">
+                        <i class="fa-solid fa-stop"></i>
+                    </button>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Metric Counter Cards -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
+                <div class="w-12 h-12 rounded-lg bg-blue-500/10 text-blue-400 flex items-center justify-center text-xl">
+                    <i class="fa-solid fa-building"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400 font-medium">Companies Scraped</p>
+                    <p id="statTotalScraped" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
+                <div class="w-12 h-12 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-xl">
+                    <i class="fa-solid fa-envelope"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400 font-medium">Valid Emails Found</p>
+                    <p id="statValidEmails" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
+                <div class="w-12 h-12 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center text-xl">
+                    <i class="fa-solid fa-phone"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400 font-medium">Phone Numbers</p>
+                    <p id="statValidPhones" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
+                <div class="w-12 h-12 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center text-xl">
+                    <i class="fa-solid fa-location-dot"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400 font-medium">Verified Addresses</p>
+                    <p id="statValidAddresses" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Terminal Log Stream (Collapsible) -->
+        <div class="glass-panel rounded-xl p-4 space-y-2">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-mono text-slate-400 uppercase tracking-wider flex items-center space-x-2">
+                    <i class="fa-solid fa-terminal text-blue-400"></i>
+                    <span>Live Output Activity Stream</span>
+                </span>
+                <span id="logStatusText" class="text-xs font-mono text-slate-500">Ready to initiate search...</span>
+            </div>
+            <div id="terminalLog" class="h-24 overflow-y-auto bg-slate-950/80 rounded-lg p-3 font-mono text-xs text-slate-300 space-y-1 border border-slate-800">
+                <div class="text-slate-500">[System] Select country and city above to start real-time lead extraction.</div>
+            </div>
+        </div>
+
+        <!-- Real-Time Live Lead Table -->
+        <div class="glass-panel rounded-2xl overflow-hidden shadow-2xl border border-slate-800">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-white flex items-center space-x-2">
+                    <i class="fa-solid fa-table-list text-blue-400"></i>
+                    <span>Live Lead Results</span>
+                </h2>
+                <div class="flex items-center space-x-3">
+                    <input type="text" id="tableSearch" onkeyup="filterTable()" placeholder="Search results..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                </div>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs text-slate-300">
+                    <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono border-b border-slate-800">
+                        <tr>
+                            <th class="px-4 py-3">#</th>
+                            <th class="px-4 py-3">Company Name</th>
+                            <th class="px-4 py-3">Contact Person</th>
+                            <th class="px-4 py-3">Email</th>
+                            <th class="px-4 py-3">Phone</th>
+                            <th class="px-4 py-3">Address</th>
+                            <th class="px-4 py-3">Website</th>
+                        </tr>
+                    </thead>
+                    <tbody id="leadTableBody" class="divide-y divide-slate-800/60">
+                        <tr id="emptyRow">
+                            <td colspan="7" class="text-center py-12 text-slate-500">
+                                <i class="fa-solid fa-ghost text-3xl mb-2 block"></i>
+                                No leads scraped yet. Click <strong>Start Real-Time Scrape</strong> to fetch real software companies.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- App JavaScript Logic -->
+    <script>
+        const CITY_PRESETS = {
+            "USA": ["New York", "San Francisco", "Austin", "Chicago", "Seattle", "Los Angeles", "Boston", "Miami"],
+            "Israel": ["Tel Aviv", "Herzliya", "Haifa", "Jerusalem", "Petah Tikva", "Ramat Gan"],
+            "India": ["Bangalore", "Hyderabad", "Delhi", "Pune", "Mumbai", "Gurgaon", "Noida", "Chennai", "Ahmedabad"],
+            "United Kingdom": ["London", "Manchester", "Cambridge", "Edinburgh", "Bristol"],
+            "Canada": ["Toronto", "Vancouver", "Montreal", "Ottawa", "Calgary"],
+            "Australia": ["Sydney", "Melbourne", "Brisbane", "Perth"],
+            "Germany": ["Berlin", "Munich", "Hamburg", "Frankfurt"]
+        };
+
+        let eventSource = null;
+        let scrapedCount = 0;
+        let validEmails = 0;
+        let validPhones = 0;
+        let validAddresses = 0;
+
+        function onCountryChange() {
+            const country = document.getElementById("countrySelect").value;
+            const cities = CITY_PRESETS[country] || [];
+            const datalist = document.getElementById("cityList");
+            datalist.innerHTML = "";
+            cities.forEach(c => {
+                const opt = document.createElement("option");
+                opt.value = c;
+                datalist.appendChild(opt);
+            });
+            if (cities.length > 0) {
+                document.getElementById("cityInput").value = cities[0];
+            }
+        }
+        onCountryChange();
+
+        function startScraping() {
+            const country = document.getElementById("countrySelect").value;
+            const city = document.getElementById("cityInput").value.trim();
+            const industry = document.getElementById("industrySelect").value;
+
+            if (!city) {
+                alert("Please enter or select a city!");
+                return;
+            }
+
+            // Update UI State
+            document.getElementById("btnStartScrape").disabled = true;
+            document.getElementById("btnStopScrape").disabled = false;
+            document.getElementById("statusBadge").classList.remove("hidden");
+            document.getElementById("statusBadge").classList.add("flex");
+            document.getElementById("statusText").innerText = "SCRAPING LIVE (0/100)";
+
+            // Reset Counters
+            scrapedCount = 0;
+            validEmails = 0;
+            validPhones = 0;
+            validAddresses = 0;
+            updateStats();
+
+            // Clear empty table row
+            const emptyRow = document.getElementById("emptyRow");
+            if (emptyRow) emptyRow.remove();
+
+            logMessage(`[System] Initializing search for 100 verified leads in ${city}, ${country}...`);
+
+            if (eventSource) eventSource.close();
+
+            const streamUrl = `/api/scrape/stream?city=${encodeURIComponent(city)}&country=${encodeURIComponent(country)}&industry=${encodeURIComponent(industry)}&target_count=100`;
+            eventSource = new EventSource(streamUrl);
+
+            eventSource.onmessage = function(event) {
+                try {
+                    const payload = JSON.parse(event.data);
+                    if (payload.type === "log") {
+                        logMessage(`[Status] ${payload.message}`);
+                    } else if (payload.type === "lead") {
+                        appendLeadRow(payload.data);
+                        if (payload.valid_count) {
+                            document.getElementById("statusText").innerText = `SCRAPING LIVE (${payload.valid_count}/100)`;
+                        }
+                    } else if (payload.type === "done") {
+                        logMessage(`[Success] ${payload.message}`);
+                        stopScraping();
+                    } else if (payload.type === "error") {
+                        logMessage(`[Error] ${payload.message}`);
+                        stopScraping();
+                    }
+                } catch (e) {
+                    console.error("SSE parse error", e);
+                }
+            };
+
+            eventSource.onerror = function() {
+                logMessage("[System] Connection closed or finished.");
+                stopScraping();
+            };
+        }
+
+        function stopScraping() {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+            document.getElementById("btnStartScrape").disabled = false;
+            document.getElementById("btnStopScrape").disabled = true;
+            document.getElementById("statusText").innerText = "IDLE";
+            logMessage("[System] Scraping session ended.");
+        }
+
+        function appendLeadRow(data) {
+            scrapedCount++;
+            if (data.email) validEmails++;
+            if (data.phone) validPhones++;
+            if (data.address) validAddresses++;
+            updateStats();
+
+            const tbody = document.getElementById("leadTableBody");
+            const tr = document.createElement("tr");
+            tr.className = "hover:bg-slate-800/50 transition duration-150 border-b border-slate-800/40";
+
+            tr.innerHTML = `
+                <td class="px-4 py-3 font-mono text-slate-500">${scrapedCount}</td>
+                <td class="px-4 py-3 font-medium text-white">${escapeHtml(data.company_name || 'N/A')}</td>
+                <td class="px-4 py-3 text-slate-300">${escapeHtml(data.contact_name || '-')}</td>
+                <td class="px-4 py-3 font-mono text-blue-400">${data.email ? `<a href="mailto:${data.email}">${data.email}</a>` : '<span class="text-slate-600">-</span>'}</td>
+                <td class="px-4 py-3 font-mono text-emerald-400">${escapeHtml(data.phone || '-')}</td>
+                <td class="px-4 py-3 text-slate-400 max-w-xs truncate" title="${escapeHtml(data.address || '')}">${escapeHtml(data.address || '-')}</td>
+                <td class="px-4 py-3 font-mono">${data.website ? `<a href="${data.website}" target="_blank" class="text-indigo-400 hover:underline"><i class="fa-solid fa-arrow-up-right-from-square text-xs mr-1"></i>Visit</a>` : '-'}</td>
+            `;
+
+            tbody.insertBefore(tr, tbody.firstChild);
+        }
+
+
+        function updateStats() {
+            document.getElementById("statTotalScraped").innerText = scrapedCount;
+            document.getElementById("statValidEmails").innerText = validEmails;
+            document.getElementById("statValidPhones").innerText = validPhones;
+            document.getElementById("statValidAddresses").innerText = validAddresses;
+        }
+
+        function logMessage(msg) {
+            const terminal = document.getElementById("terminalLog");
+            const div = document.createElement("div");
+            div.innerText = msg;
+            terminal.appendChild(div);
+            terminal.scrollTop = terminal.scrollHeight;
+            document.getElementById("logStatusText").innerText = msg;
+        }
+
+        function filterTable() {
+            const q = document.getElementById("tableSearch").value.toLowerCase();
+            const rows = document.querySelectorAll("#leadTableBody tr");
+            rows.forEach(r => {
+                const text = r.innerText.toLowerCase();
+                r.style.display = text.includes(q) ? "" : "none";
+            });
+        }
+
+        function clearData() {
+            if (!confirm("Are you sure you want to clear all previous scraped data?")) return;
+            fetch('/api/clear')
+                .then(res => res.json())
+                .then(d => {
+                    scrapedCount = 0; validEmails = 0; validPhones = 0; validAddresses = 0;
+                    updateStats();
+                    document.getElementById("leadTableBody").innerHTML = `
+                        <tr id="emptyRow">
+                            <td colspan="8" class="text-center py-12 text-slate-500">
+                                <i class="fa-solid fa-ghost text-3xl mb-2 block"></i>
+                                No leads scraped yet. Click <strong>Start Real-Time Scrape</strong> to fetch real software companies.
+                            </td>
+                        </tr>`;
+                    logMessage("[System] All previous scraped data cleared.");
+                })
+                .catch(err => alert("Error clearing data: " + err));
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+        }
+    </script>
+</body>
+</html>
+
