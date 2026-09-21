@@ -68,6 +68,95 @@
         ::-webkit-scrollbar-thumb:hover {
             background: #475569;
         }
+
+        /* Toast notifications */
+        .toast-container {
+            position: fixed;
+            top: 80px;
+            right: 24px;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            pointer-events: none;
+        }
+
+        .toast {
+            pointer-events: auto;
+            background: rgba(16, 185, 129, 0.15);
+            border: 1px solid rgba(16, 185, 129, 0.4);
+            backdrop-filter: blur(16px);
+            border-radius: 12px;
+            padding: 14px 18px;
+            min-width: 340px;
+            max-width: 420px;
+            animation: slideInToast 0.4s ease-out;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+        }
+
+        .toast.toast-exit {
+            animation: slideOutToast 0.3s ease-in forwards;
+        }
+
+        @keyframes slideInToast {
+            from {
+                opacity: 0;
+                transform: translateX(60px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        @keyframes slideOutToast {
+            from {
+                opacity: 1;
+                transform: translateX(0);
+            }
+
+            to {
+                opacity: 0;
+                transform: translateX(60px);
+            }
+        }
+
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 10px;
+            border-radius: 9999px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .status-sent {
+            background: rgba(59, 130, 246, 0.15);
+            color: #60a5fa;
+            border: 1px solid rgba(59, 130, 246, 0.3);
+        }
+
+        .status-replied {
+            background: rgba(16, 185, 129, 0.15);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+
+        .status-failed {
+            background: rgba(239, 68, 68, 0.15);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .status-queued {
+            background: rgba(251, 191, 36, 0.15);
+            color: #fbbf24;
+            border: 1px solid rgba(251, 191, 36, 0.3);
+        }
     </style>
 </head>
 
@@ -128,12 +217,15 @@
                     <label class="block text-xs font-medium text-slate-400 mb-1.5">Target Industry / Niche</label>
                     <select id="industrySelect"
                         class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
-                        <option value="Software & Website Development Companies">Website & Software Development
+                        <option value="Real Estate Agents & Property Brokers">🏠 Real Estate Agents & Property Brokers
+                            (No-Website Prospects)</option>
+                        <option value="Real Estate Agencies & Developers">🏢 Real Estate Agencies</option>
+                        <option value="Software & Website Development Companies">💻 Website & Software Development
                             Companies</option>
-                        <option value="IT Services & Cloud Consulting Firms">IT Services & Cloud Consulting Firms
+                        <option value="IT Services & Cloud Consulting Firms">☁️ IT Services & Cloud Consulting Firms
                         </option>
-                        <option value="SaaS & Custom App Development Companies">SaaS & Mobile App Development Companies
-                        </option>
+                        <option value="SaaS & Custom App Development Companies">📱 SaaS & Mobile App Development
+                            Companies</option>
                     </select>
                 </div>
 
@@ -283,7 +375,185 @@
             </div>
         </div>
 
+        <!-- ═══════════════════════════════════════════════════════════ -->
+        <!-- AUTONOMOUS DAILY SCRAPER ENGINE PANEL -->
+        <!-- ═══════════════════════════════════════════════════════════ -->
+        <div class="mt-8 mb-2">
+            <h2 class="text-lg font-bold text-white flex items-center space-x-2 mb-4">
+                <div
+                    class="w-8 h-8 rounded-lg bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-500/20">
+                    <i class="fa-solid fa-robot text-white text-sm"></i>
+                </div>
+                <span>24/7 Autonomous Daily Lead Scraper Engine</span>
+                <span id="autoScraperBadge"
+                    class="ml-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    ● ACTIVE (24/7 AUTO)
+                </span>
+            </h2>
+
+            <div class="glass-panel rounded-2xl p-6 shadow-2xl border border-slate-800 relative overflow-hidden">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-6 items-center">
+
+                    <!-- Daily Goal & Progress Bar -->
+                    <div class="md:col-span-2 space-y-2">
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="text-slate-400 font-medium flex items-center space-x-1.5">
+                                <i class="fa-solid fa-bullseye text-purple-400"></i>
+                                <span>Today's Genuine Leads Progress</span>
+                            </span>
+                            <span id="autoScrapeProgressText" class="font-mono text-purple-300 font-bold">0 / 100
+                                Leads</span>
+                        </div>
+                        <div class="w-full bg-slate-900 rounded-full h-3 p-0.5 border border-slate-800">
+                            <div id="autoScrapeProgressBar"
+                                class="bg-gradient-to-r from-purple-600 to-indigo-500 h-2 rounded-full transition-all duration-500"
+                                style="width: 0%"></div>
+                        </div>
+                        <p id="autoScrapeLog" class="text-xs font-mono text-slate-400 truncate">Status: Ready. Next run
+                            scheduled.</p>
+                    </div>
+
+                    <!-- Target City Info -->
+                    <div class="space-y-1 bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
+                        <span class="text-xs text-slate-500 font-medium block">Current Target Location</span>
+                        <div class="flex items-center space-x-2 text-sm text-white font-semibold">
+                            <i class="fa-solid fa-earth-americas text-indigo-400"></i>
+                            <span id="autoScrapeCurrentCity">New York, USA</span>
+                        </div>
+                        <span class="text-[11px] text-slate-400 block" id="autoScrapeNextRun">Next Run: Scheduled</span>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="flex flex-col space-y-2">
+                        <button onclick="triggerAutoScrapeNow()" id="btnTriggerAutoNow"
+                            class="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold py-2 px-4 rounded-xl text-xs transition shadow-lg shadow-purple-600/20 flex items-center justify-center space-x-2">
+                            <i class="fa-solid fa-play"></i>
+                            <span>Scrape 100 Leads Now</span>
+                        </button>
+                        <button onclick="toggleAutoScraper()" id="btnToggleAutoScraper"
+                            class="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium py-1.5 px-3 rounded-xl text-xs transition border border-slate-700 flex items-center justify-center space-x-2">
+                            <i class="fa-solid fa-power-off"></i>
+                            <span id="toggleAutoText">Pause Auto Scraper</span>
+                        </button>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- ═══════════════════════════════════════════════════════════ -->
+        <!-- EMAIL AUTOMATION PANEL -->
+        <!-- ═══════════════════════════════════════════════════════════ -->
+
+        <div class="mt-8 mb-2">
+            <h2 class="text-lg font-bold text-white flex items-center space-x-2 mb-4">
+                <div
+                    class="w-8 h-8 rounded-lg bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                    <i class="fa-solid fa-paper-plane text-white text-sm"></i>
+                </div>
+                <span>Email Automation Agent</span>
+                <span
+                    class="text-xs bg-emerald-500/20 text-emerald-400 font-mono px-2 py-0.5 rounded border border-emerald-500/30">24/7</span>
+            </h2>
+        </div>
+
+        <!-- Email Agent Status Cards -->
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
+                <div
+                    class="w-10 h-10 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-satellite-dish"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">Agent Status</p>
+                    <p id="emailAgentStatus" class="text-sm font-bold text-emerald-400 font-mono">LOADING...</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-lg bg-blue-500/10 text-blue-400 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-envelope-circle-check"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">Emails Sent</p>
+                    <p id="emailSentCount" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-lg bg-teal-500/10 text-teal-400 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-reply"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">Replies</p>
+                    <p id="emailReplyCount" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
+                <div
+                    class="w-10 h-10 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-hourglass-half"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">In Queue</p>
+                    <p id="emailQueueCount" class="text-2xl font-bold text-white font-mono">0</p>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-4 flex items-center justify-center">
+                <button id="btnEmailToggle" onclick="toggleEmailAgent()"
+                    class="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold py-2 px-4 rounded-xl text-sm transition shadow-lg shadow-emerald-600/20 flex items-center justify-center space-x-2">
+                    <i class="fa-solid fa-pause" id="emailToggleIcon"></i>
+                    <span id="emailToggleText">Pause Agent</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Email Campaign Table -->
+        <div class="glass-panel rounded-2xl overflow-hidden shadow-2xl border border-slate-800">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-white flex items-center space-x-2">
+                    <i class="fa-solid fa-paper-plane text-emerald-400"></i>
+                    <span>Email Campaign History</span>
+                </h2>
+                <button onclick="refreshCampaigns()"
+                    class="text-xs text-slate-400 hover:text-white transition flex items-center space-x-1">
+                    <i class="fa-solid fa-arrows-rotate"></i>
+                    <span>Refresh</span>
+                </button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs text-slate-300">
+                    <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono border-b border-slate-800">
+                        <tr>
+                            <th class="px-4 py-3">#</th>
+                            <th class="px-4 py-3">Company</th>
+                            <th class="px-4 py-3">Email</th>
+                            <th class="px-4 py-3">Subject</th>
+                            <th class="px-4 py-3">Sent At</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Reply Preview</th>
+                        </tr>
+                    </thead>
+                    <tbody id="campaignTableBody" class="divide-y divide-slate-800/60">
+                        <tr id="emptyCampaignRow">
+                            <td colspan="7" class="text-center py-10 text-slate-500">
+                                <i class="fa-solid fa-envelope text-2xl mb-2 block opacity-40"></i>
+                                No emails sent yet. The agent will start automatically when leads with emails are
+                                available.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
     </main>
+
+    <!-- Toast Notification Container -->
+    <div id="toastContainer" class="toast-container"></div>
 
     <!-- App JavaScript Logic -->
     <script>
@@ -404,6 +674,13 @@
             const tr = document.createElement("tr");
             tr.className = "hover:bg-slate-800/50 transition duration-150 border-b border-slate-800/40";
 
+            let webHtml = '-';
+            if (data.website && data.website.startsWith('http')) {
+                webHtml = `<a href="${data.website}" target="_blank" class="text-indigo-400 hover:underline flex items-center space-x-1"><i class="fa-solid fa-arrow-up-right-from-square text-xs"></i><span>Visit</span></a>`;
+            } else {
+                webHtml = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30 inline-flex items-center space-x-1"><i class="fa-solid fa-fire text-amber-400"></i><span>No Website (Web Dev Prospect)</span></span>`;
+            }
+
             tr.innerHTML = `
                 <td class="px-4 py-3 font-mono text-slate-500">${scrapedCount}</td>
                 <td class="px-4 py-3 font-medium text-white">${escapeHtml(data.company_name || 'N/A')}</td>
@@ -411,7 +688,7 @@
                 <td class="px-4 py-3 font-mono text-blue-400">${data.email ? `<a href="mailto:${data.email}">${data.email}</a>` : '<span class="text-slate-600">-</span>'}</td>
                 <td class="px-4 py-3 font-mono text-emerald-400">${escapeHtml(data.phone || '-')}</td>
                 <td class="px-4 py-3 text-slate-400 max-w-xs truncate" title="${escapeHtml(data.address || '')}">${escapeHtml(data.address || '-')}</td>
-                <td class="px-4 py-3 font-mono">${data.website ? `<a href="${data.website}" target="_blank" class="text-indigo-400 hover:underline"><i class="fa-solid fa-arrow-up-right-from-square text-xs mr-1"></i>Visit</a>` : '-'}</td>
+                <td class="px-4 py-3 font-mono">${webHtml}</td>
             `;
 
             tbody.insertBefore(tr, tbody.firstChild);
@@ -465,6 +742,235 @@
         function escapeHtml(str) {
             return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
         }
+
+        // ═══════════════════════════════════════════════════════════
+        // EMAIL AUTOMATION AGENT — Dashboard Logic
+        // ═══════════════════════════════════════════════════════════
+
+        let emailAgentPaused = false;
+
+        function refreshEmailStatus() {
+            fetch('/api/email/status')
+                .then(r => r.json())
+                .then(data => {
+                    const statusEl = document.getElementById('emailAgentStatus');
+                    if (data.paused) {
+                        statusEl.innerText = 'PAUSED';
+                        statusEl.className = 'text-sm font-bold text-amber-400 font-mono';
+                        emailAgentPaused = true;
+                    } else if (data.sender_running) {
+                        statusEl.innerText = 'RUNNING';
+                        statusEl.className = 'text-sm font-bold text-emerald-400 font-mono';
+                        emailAgentPaused = false;
+                    } else if (!data.smtp_configured) {
+                        statusEl.innerText = 'NO SMTP';
+                        statusEl.className = 'text-sm font-bold text-rose-400 font-mono';
+                    } else {
+                        statusEl.innerText = 'IDLE';
+                        statusEl.className = 'text-sm font-bold text-slate-400 font-mono';
+                    }
+
+                    document.getElementById('emailSentCount').innerText = data.total_sent || 0;
+                    document.getElementById('emailReplyCount').innerText = data.total_replies || 0;
+                    document.getElementById('emailQueueCount').innerText = data.queue_size || 0;
+
+                    // Update toggle button
+                    const icon = document.getElementById('emailToggleIcon');
+                    const text = document.getElementById('emailToggleText');
+                    if (data.paused) {
+                        icon.className = 'fa-solid fa-play';
+                        text.innerText = 'Resume Agent';
+                        document.getElementById('btnEmailToggle').className = 'w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold py-2 px-4 rounded-xl text-sm transition shadow-lg shadow-blue-600/20 flex items-center justify-center space-x-2';
+                    } else {
+                        icon.className = 'fa-solid fa-pause';
+                        text.innerText = 'Pause Agent';
+                        document.getElementById('btnEmailToggle').className = 'w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold py-2 px-4 rounded-xl text-sm transition shadow-lg shadow-emerald-600/20 flex items-center justify-center space-x-2';
+                    }
+                })
+                .catch(() => {
+                    document.getElementById('emailAgentStatus').innerText = 'OFFLINE';
+                    document.getElementById('emailAgentStatus').className = 'text-sm font-bold text-rose-400 font-mono';
+                });
+        }
+
+        function toggleEmailAgent() {
+            const endpoint = emailAgentPaused ? '/api/email/resume' : '/api/email/pause';
+            fetch(endpoint, { method: 'POST' })
+                .then(r => r.json())
+                .then(() => {
+                    emailAgentPaused = !emailAgentPaused;
+                    refreshEmailStatus();
+                })
+                .catch(err => console.error('Toggle error:', err));
+        }
+
+        function refreshCampaigns() {
+            fetch('/api/email/campaigns?limit=50')
+                .then(r => r.json())
+                .then(data => {
+                    const tbody = document.getElementById('campaignTableBody');
+                    const campaigns = data.campaigns || [];
+
+                    if (!campaigns.length) return;
+
+                    const emptyRow = document.getElementById('emptyCampaignRow');
+                    if (emptyRow) emptyRow.remove();
+
+                    tbody.innerHTML = '';
+                    campaigns.forEach((c, idx) => {
+                        const statusClass = c.status === 'replied' ? 'status-replied' :
+                            c.status === 'failed' ? 'status-failed' :
+                                c.status === 'queued' ? 'status-queued' : 'status-sent';
+                        const statusIcon = c.status === 'replied' ? 'fa-reply' :
+                            c.status === 'failed' ? 'fa-xmark' :
+                                c.status === 'queued' ? 'fa-clock' : 'fa-check';
+                        const tr = document.createElement('tr');
+                        tr.className = 'hover:bg-slate-800/50 transition duration-150';
+                        tr.innerHTML = `
+                            <td class="px-4 py-3 font-mono text-slate-500">${idx + 1}</td>
+                            <td class="px-4 py-3 font-medium text-white">${escapeHtml(c.company_name || '-')}</td>
+                            <td class="px-4 py-3 font-mono text-blue-400">${escapeHtml(c.lead_email || '-')}</td>
+                            <td class="px-4 py-3 text-slate-300 max-w-xs truncate">${escapeHtml(c.subject || '-')}</td>
+                            <td class="px-4 py-3 font-mono text-slate-400 text-xs">${c.sent_at || '-'}</td>
+                            <td class="px-4 py-3">
+                                <span class="status-badge ${statusClass}">
+                                    <i class="fa-solid ${statusIcon} text-[10px]"></i>
+                                    ${c.status || 'sent'}
+                                </span>
+                            </td>
+                            <td class="px-4 py-3 text-slate-400 max-w-xs truncate text-xs" title="${escapeHtml(c.reply_snippet || '')}">${escapeHtml(c.reply_snippet ? c.reply_snippet.substring(0, 80) + '...' : '-')}</td>
+                        `;
+                        tbody.appendChild(tr);
+                    });
+                })
+                .catch(err => console.error('Campaign refresh error:', err));
+        }
+
+        function checkForReplies() {
+            fetch('/api/email/replies/new')
+                .then(r => r.json())
+                .then(data => {
+                    const allReplies = [...(data.live_replies || []), ...(data.db_replies || [])];
+                    allReplies.forEach(reply => {
+                        showToast(reply);
+                    });
+                    if (allReplies.length > 0) {
+                        refreshEmailStatus();
+                        refreshCampaigns();
+                    }
+                })
+                .catch(() => { });
+        }
+
+        function showToast(reply) {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = 'toast';
+            const company = reply.company || reply.company_name || 'Unknown';
+            const from = reply.from || reply.lead_email || '';
+            const subject = reply.subject || 'No subject';
+            const snippet = reply.snippet || reply.body_preview || '';
+
+            toast.innerHTML = `
+                <div class="flex items-start space-x-3">
+                    <div class="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+                        <i class="fa-solid fa-reply text-emerald-400 text-sm"></i>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-semibold text-emerald-300">
+                            🔔 Reply from ${escapeHtml(company)}
+                        </p>
+                        <p class="text-xs text-slate-300 mt-0.5">${escapeHtml(from)}</p>
+                        <p class="text-xs text-slate-400 mt-1 font-medium">${escapeHtml(subject)}</p>
+                        <p class="text-xs text-slate-500 mt-0.5 truncate">${escapeHtml(snippet.substring(0, 120))}</p>
+                    </div>
+                    <button onclick="this.closest('.toast').classList.add('toast-exit'); setTimeout(() => this.closest('.toast').remove(), 300)" class="text-slate-500 hover:text-white text-xs ml-2 flex-shrink-0">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            `;
+            container.appendChild(toast);
+
+            // Auto-dismiss after 15 seconds
+            setTimeout(() => {
+                if (toast.parentElement) {
+                    toast.classList.add('toast-exit');
+                    setTimeout(() => toast.remove(), 300);
+                }
+            }, 15000);
+        }
+
+        async function refreshAutoScraperStatus() {
+            try {
+                const res = await fetch('/api/auto-scrape/status');
+                if (!res.ok) return;
+                const data = await res.json();
+
+                const badge = document.getElementById('autoScraperBadge');
+                const progressText = document.getElementById('autoScrapeProgressText');
+                const progressBar = document.getElementById('autoScrapeProgressBar');
+                const cityText = document.getElementById('autoScrapeCurrentCity');
+                const nextRunText = document.getElementById('autoScrapeNextRun');
+                const logText = document.getElementById('autoScrapeLog');
+                const toggleBtnText = document.getElementById('toggleAutoText');
+                const triggerBtn = document.getElementById('btnTriggerAutoNow');
+
+                if (badge) {
+                    if (data.enabled) {
+                        badge.className = "ml-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20";
+                        badge.innerHTML = data.is_running ? '● RUNNING (SCRAPING NOW)' : '● ACTIVE (24/7 AUTO)';
+                        if (toggleBtnText) toggleBtnText.innerText = 'Pause Auto Scraper';
+                    } else {
+                        badge.className = "ml-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20";
+                        badge.innerHTML = '● PAUSED';
+                        if (toggleBtnText) toggleBtnText.innerText = 'Enable Auto Scraper';
+                    }
+                }
+
+                const cnt = data.today_collected || 0;
+                const target = data.target_goal || 100;
+                const pct = Math.min(100, Math.round((cnt / target) * 100));
+
+                if (progressText) progressText.innerText = `${cnt} / ${target} Genuine Leads`;
+                if (progressBar) progressBar.style.width = `${pct}%`;
+                if (cityText) cityText.innerText = data.current_city || 'Global Rotation';
+                if (nextRunText) nextRunText.innerText = `Next Run: ${data.next_run || 'Scheduled'}`;
+                if (logText) logText.innerText = `Status: ${data.last_log || 'Idle'}`;
+                if (triggerBtn) triggerBtn.disabled = data.is_running;
+            } catch (e) {
+                console.error('Auto scraper status refresh error:', e);
+            }
+        }
+
+        async function toggleAutoScraper() {
+            try {
+                const res = await fetch('/api/auto-scrape/toggle', { method: 'POST' });
+                await res.json();
+                refreshAutoScraperStatus();
+            } catch (e) {
+                alert('Failed to toggle auto scraper state.');
+            }
+        }
+
+        async function triggerAutoScrapeNow() {
+            try {
+                const res = await fetch('/api/auto-scrape/trigger-now', { method: 'POST' });
+                const data = await res.json();
+                alert(data.message || 'Auto scrape job initiated.');
+                refreshAutoScraperStatus();
+            } catch (e) {
+                alert('Failed to trigger auto scrape job.');
+            }
+        }
+
+        // Initialize email panel & start polling
+        refreshEmailStatus();
+        refreshCampaigns();
+        refreshAutoScraperStatus();
+        setInterval(refreshAutoScraperStatus, 5000); // refresh auto-scraper status every 5s
+        setInterval(refreshEmailStatus, 15000);   // status every 15s
+        setInterval(checkForReplies, 30000);       // check replies every 30s
+        setInterval(refreshCampaigns, 60000);      // refresh campaign table every 60s
     </script>
 </body>
 
