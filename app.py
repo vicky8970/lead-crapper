@@ -3,21 +3,100 @@ import csv
 import json
 import time
 import asyncio
+import re
+import html
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse, urljoin
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from dotenv import load_dotenv
 from duckduckgo_search import DDGS
 from bs4 import BeautifulSoup
-import re
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 import email_agent
 
 load_dotenv()
+
+
+# ─── SECURITY & ANTI-BOT UTILITIES & MIDDLEWARE ──────────────────────────────
+
+RATE_LIMIT_STORE = {}  # { client_ip: [timestamps] }
+
+def sanitize_string(val: str, max_len: int = 500) -> str:
+    """Strip dangerous characters, script tags, and control bytes to prevent injection."""
+    if not val or not isinstance(val, str):
+        return ""
+    # Strip control bytes
+    val = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', val)
+    # Remove HTML tags to prevent XSS
+    val = re.sub(r'<[^>]*>', '', val)
+    val = val.strip()
+    return val[:max_len]
+
+def validate_email_str(email_str: str) -> bool:
+    """Strict regex verification of email format."""
+    if not email_str or not isinstance(email_str, str):
+        return False
+    return bool(re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email_str.strip()))
+
+class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        client_ip = request.client.host if request.client else "127.0.0.1"
+        user_agent = request.headers.get("user-agent", "").lower()
+        path = request.url.path
+
+        # 1. Anti-Bot Scanner Block
+        for bot_keyword in ["sqlmap", "nikto", "nmap", "gobuster", "dirbuster", "wpscan", "netsparker", "masscan", "zgrab"]:
+            if bot_keyword in user_agent:
+                return JSONResponse({"status": "error", "message": "Access Denied"}, status_code=403)
+
+        # 2. In-Memory Sliding Window Rate Limiter (60s window)
+        now = time.time()
+        window_start = now - 60.0
+        
+        user_history = RATE_LIMIT_STORE.get(client_ip, [])
+        user_history = [t for t in user_history if t > window_start]
+
+        is_trigger_endpoint = path in ["/api/email/send-now", "/api/clear", "/api/auto-scrape/trigger-now"]
+        max_allowed = 15 if is_trigger_endpoint else 120
+
+        if len(user_history) >= max_allowed:
+            return JSONResponse(
+                {"status": "error", "message": "Rate limit exceeded. Please wait a minute before retrying."},
+                status_code=429,
+                headers={"Retry-After": "60"}
+            )
+
+        user_history.append(now)
+        RATE_LIMIT_STORE[client_ip] = user_history
+
+        # 3. Process request cleanly
+        try:
+            response = await call_next(request)
+        except Exception:
+            return JSONResponse({"status": "error", "message": "An internal server error occurred."}, status_code=500)
+
+        # 4. Inject HTTP Security Response Headers
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+            "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; "
+            "img-src 'self' data: blob: https:; "
+            "connect-src 'self' ws: wss:;"
+        )
+
+        return response
 
 
 @asynccontextmanager
@@ -45,6 +124,25 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Software Lead Scraper API", lifespan=lifespan)
+
+# Register Security Middleware & CORS
+app.add_middleware(SecurityAndRateLimitMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Global Exception Handler returning clean JSON response without leaking stack traces."""
+    return JSONResponse(
+        {"status": "error", "message": "An internal server error occurred."},
+        status_code=500
+    )
+
 templates = Jinja2Templates(directory="templates")
 
 OUTPUT_CSV = "output/leads.csv"
@@ -52,7 +150,7 @@ OUTPUT_XLSX = "output/leads.xlsx"
 
 FIELDNAMES = [
     "source_url", "company_name", "contact_name", "email", "phone",
-    "website", "address", "linkedin", "twitter", "instagram", "facebook",
+    "website", "website_status", "address", "linkedin", "twitter", "instagram", "facebook",
     "raw_json",
 ]
 
@@ -301,25 +399,36 @@ init_cloudflare_d1_table()
 
 SEEN_DOMAINS = set()
 SEEN_EMAILS = set()
-
+SEEN_PHONES = set()
+SEEN_COMPANIES = set()
 
 
 def load_existing_dedup_records():
     ensure_output_dirs()
     if os.path.exists(OUTPUT_CSV):
         try:
-            with open(OUTPUT_CSV, "r", encoding="utf-8-sig") as f:
+            with open(OUTPUT_CSV, "r", encoding="utf-8-sig", errors="replace") as f:
                 reader = csv.DictReader(f)
                 for r in reader:
                     web = r.get("website", "").lower().strip()
                     email = r.get("email", "").lower().strip()
+                    phone = r.get("phone", "").lower().strip()
+                    comp = r.get("company_name", "").lower().strip()
+
                     if web:
-                        dom = urlparse(web).netloc.replace("www.", "")
-                        SEEN_DOMAINS.add(dom)
+                        dom = urlparse(web).netloc.replace("www.", "").strip()
+                        if dom:
+                            SEEN_DOMAINS.add(dom)
                     if email:
                         SEEN_EMAILS.add(email)
-        except Exception:
-            pass
+                    if phone:
+                        clean_ph = re.sub(r'\D', '', phone)
+                        if len(clean_ph) >= 7:
+                            SEEN_PHONES.add(clean_ph)
+                    if comp and len(comp) >= 3 and not is_junk_company_name(comp):
+                        SEEN_COMPANIES.add(comp)
+        except Exception as e:
+            print(f"[Dedup Load Error] {e}")
 
 
 load_existing_dedup_records()
@@ -328,11 +437,20 @@ load_existing_dedup_records()
 def is_duplicate_lead(row):
     web = row.get("website", "").lower().strip()
     email = row.get("email", "").lower().strip()
-    dom = urlparse(web).netloc.replace("www.", "") if web else ""
+    phone = row.get("phone", "").lower().strip()
+    comp = row.get("company_name", "").lower().strip()
 
-    if dom and dom in SEEN_DOMAINS:
-        return True
     if email and email in SEEN_EMAILS:
+        return True
+    if web:
+        dom = urlparse(web).netloc.replace("www.", "").strip()
+        if dom and dom in SEEN_DOMAINS:
+            return True
+    if phone:
+        clean_ph = re.sub(r'\D', '', phone)
+        if len(clean_ph) >= 7 and clean_ph in SEEN_PHONES:
+            return True
+    if comp and len(comp) >= 3 and comp in SEEN_COMPANIES and not is_junk_company_name(comp):
         return True
     return False
 
@@ -340,11 +458,21 @@ def is_duplicate_lead(row):
 def register_seen_lead(row):
     web = row.get("website", "").lower().strip()
     email = row.get("email", "").lower().strip()
+    phone = row.get("phone", "").lower().strip()
+    comp = row.get("company_name", "").lower().strip()
+
     if web:
-        dom = urlparse(web).netloc.replace("www.", "")
-        SEEN_DOMAINS.add(dom)
+        dom = urlparse(web).netloc.replace("www.", "").strip()
+        if dom:
+            SEEN_DOMAINS.add(dom)
     if email:
         SEEN_EMAILS.add(email)
+    if phone:
+        clean_ph = re.sub(r'\D', '', phone)
+        if len(clean_ph) >= 7:
+            SEEN_PHONES.add(clean_ph)
+    if comp and len(comp) >= 3 and not is_junk_company_name(comp):
+        SEEN_COMPANIES.add(comp)
 
 
 def sync_to_cloudflare_d1(row):
@@ -384,7 +512,7 @@ def save_row_to_files(row):
     write_csv_header = not os.path.exists(OUTPUT_CSV)
     try:
         with open(OUTPUT_CSV, "a", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
+            writer = csv.DictWriter(f, fieldnames=FIELDNAMES, extrasaction='ignore')
             if write_csv_header:
                 writer.writeheader()
             writer.writerow(row)
@@ -506,12 +634,41 @@ async def download_csv():
     return {"error": "No leads CSV generated yet"}
 
 
-@app.get("/api/clear")
-async def clear_data():
+@app.get("/api/leads")
+async def get_all_leads():
+    """Return all genuine leads saved in the system."""
+    ensure_output_dirs()
+    leads = []
+    if os.path.exists(OUTPUT_CSV):
+        try:
+            with open(OUTPUT_CSV, "r", encoding="utf-8-sig", errors="replace") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    leads.append(dict(row))
+        except Exception as e:
+            print(f"Error reading leads file: {e}")
+    return JSONResponse({"count": len(leads), "leads": leads})
+
+
+@app.api_route("/api/clear", methods=["GET", "POST"])
+async def clear_data(request: Request):
+    """Safely clear lead files with explicit confirmation parameter."""
+    confirm = request.query_params.get("confirm") == "true"
+    if not confirm and request.method == "POST":
+        try:
+            body = await request.json()
+            confirm = body.get("confirm") is True or body.get("confirm") == "true"
+        except Exception:
+            pass
+    if not confirm:
+        return JSONResponse({"status": "error", "message": "Confirmation parameter 'confirm=true' is required to clear lead files."}, status_code=400)
+
     import glob
     removed = []
     failed = []
     for f in glob.glob("output/*"):
+        if os.path.basename(f) in ["settings.json", "scheduler_config.json"]:
+            continue
         try:
             os.remove(f)
             removed.append(os.path.basename(f))
@@ -560,41 +717,88 @@ TARGET_ROTATION_CITIES = [
 ]
 rotation_index = 0
 
+SETTINGS_FILE = "output/settings.json"
+
+DEFAULT_SETTINGS = {
+    "schedule_enabled": True,
+    "schedule_time": "09:00",
+    "cron_expression": "0 9 * * *",
+    "schedule_query": "real estate agents in Gurgaon without website",
+    "daily_target": 100,
+    "auto_email_send": True,
+    "email_delay_seconds": 300,
+    "last_run_date": "",
+    "smtp_email": os.getenv("SMTP_EMAIL", "test004488@gmail.com")
+}
+
+
+def load_settings():
+    ensure_output_dirs()
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                res = dict(DEFAULT_SETTINGS)
+                res.update(data)
+                return res
+        except Exception as e:
+            print(f"[Settings Load Exception] {e}")
+    return dict(DEFAULT_SETTINGS)
+
+
+def save_settings(st):
+    ensure_output_dirs()
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(st, f, indent=2)
+    except Exception as e:
+        print(f"[Settings Save Exception] {e}")
+
+
 AUTO_SCRAPE_ENABLED = True
 AUTO_SCRAPE_RUNNING = False
+CANCEL_CURRENT_SCRAPE = False
+CANCEL_LIVE_DISCOVERY = False
+
 AUTO_SCRAPE_STATUS = {
     "status": "idle",
     "enabled": True,
     "last_run": None,
     "last_run_timestamp": 0,
-    "next_run": "Scheduled for daily run",
+    "next_run": "Scheduled for daily run at 09:00 AM",
     "today_collected": 0,
     "target_goal": 100,
-    "current_city": "New York, USA",
+    "current_city": "Gurgaon, India",
     "last_log": "Autonomous Daily Scraper Engine Ready"
 }
 
 
-async def run_autonomous_scrape_job():
-    global AUTO_SCRAPE_RUNNING, rotation_index, AUTO_SCRAPE_STATUS
+async def run_autonomous_scrape_job(prompt: str = None, target_count: int = 100):
+    global AUTO_SCRAPE_RUNNING, rotation_index, AUTO_SCRAPE_STATUS, CANCEL_CURRENT_SCRAPE
     if AUTO_SCRAPE_RUNNING:
         return
     AUTO_SCRAPE_RUNNING = True
+    CANCEL_CURRENT_SCRAPE = False
     AUTO_SCRAPE_STATUS["status"] = "running"
+    
+    st = load_settings()
+    active_prompt = prompt or st.get("schedule_query") or "real estate agents in Gurgaon without website"
+    target_count = target_count or st.get("daily_target") or 100
+    AUTO_SCRAPE_STATUS["target_goal"] = target_count
     
     city_info = TARGET_ROTATION_CITIES[rotation_index % len(TARGET_ROTATION_CITIES)]
     rotation_index = (rotation_index + 1) % len(TARGET_ROTATION_CITIES)
-    
     city = city_info["city"]
     country = city_info["country"]
-    AUTO_SCRAPE_STATUS["current_city"] = f"{city}, {country}"
+
+    AUTO_SCRAPE_STATUS["current_city"] = active_prompt
     AUTO_SCRAPE_STATUS["today_collected"] = 0
-    AUTO_SCRAPE_STATUS["last_log"] = f"Starting auto-scrape job for {city}, {country}..."
-    print(f"[Auto Scraper] Starting daily job for {city}, {country}")
+    AUTO_SCRAPE_STATUS["last_log"] = f"Starting auto-scrape job for '{active_prompt}'..."
+    print(f"[Auto Scraper] Starting daily job for: '{active_prompt}'")
     
     try:
-        urls = fetch_search_urls_multi(city, country, "Software & Web Development Companies", max_urls=180)
-        AUTO_SCRAPE_STATUS["last_log"] = f"Discovered {len(urls)} target company domain URLs for {city}."
+        urls = fetch_search_urls_multi(city, country, active_prompt, max_urls=180)
+        AUTO_SCRAPE_STATUS["last_log"] = f"Discovered {len(urls)} target company domain URLs..."
         
         valid_lead_count = 0
         from playwright.async_api import async_playwright
@@ -609,6 +813,11 @@ async def run_autonomous_scrape_job():
             page = await context.new_page()
 
             for idx, url in enumerate(urls, 1):
+                if CANCEL_CURRENT_SCRAPE:
+                    print("[Auto Scraper] Cancel signal received. Stopping scrape loop.")
+                    AUTO_SCRAPE_STATUS["last_log"] = "Auto-scrape job stopped by user."
+                    break
+
                 if valid_lead_count >= 100:
                     break
 
@@ -704,21 +913,79 @@ async def run_autonomous_scrape_job():
         AUTO_SCRAPE_STATUS["last_log"] = f"Daily run completed for {city}. Collected {AUTO_SCRAPE_STATUS['today_collected']} genuine leads."
 
 
+def format_12h_time(time_str: str) -> str:
+    if not time_str or ":" not in time_str:
+        return time_str or "09:00 AM"
+    try:
+        parts = time_str.split(":")
+        h = int(parts[0])
+        m = int(parts[1])
+        ampm = "PM" if h >= 12 else "AM"
+        h12 = h % 12
+        if h12 == 0:
+            h12 = 12
+        return f"{h12:02d}:{m:02d} {ampm}"
+    except Exception:
+        return time_str
+
+
 async def daily_scraper_loop():
-    """Background loop to execute daily 100 genuine leads scrape task every 24 hours."""
+    """Background loop to execute daily scheduled 100 genuine leads scrape task at configured schedule time."""
     print("[Auto Scraper Loop] Started background task.")
-    await asyncio.sleep(15)
+    await asyncio.sleep(2)
     while True:
         try:
-            now = time.time()
-            last_run = AUTO_SCRAPE_STATUS.get("last_run_timestamp") or 0
-            if AUTO_SCRAPE_ENABLED and not AUTO_SCRAPE_RUNNING:
-                if last_run == 0 or (now - last_run) >= 86400:
-                    print("[Auto Scraper Loop] Triggering scheduled daily 100 lead scrape...")
-                    await run_autonomous_scrape_job()
+            st = load_settings()
+            enabled = st.get("schedule_enabled", True)
+            sched_time = st.get("schedule_time", "09:00")
+            query = st.get("schedule_query", "real estate agents in Gurgaon without website")
+            target = st.get("daily_target", 100)
+            auto_email = st.get("auto_email_send", True)
+
+            now_struct = time.localtime()
+            now_time = time.strftime("%H:%M", now_struct)
+            today_date = time.strftime("%Y-%m-%d", now_struct)
+
+            # Unique key for today's schedule slot, e.g. "2026-09-23_00:33"
+            last_run_key = st.get("last_run_key", "")
+            current_run_key = f"{today_date}_{sched_time}"
+
+            h, m = [int(x) for x in sched_time.split(":")] if ":" in sched_time else (9, 0)
+            now_secs = now_struct.tm_hour * 3600 + now_struct.tm_min * 60 + now_struct.tm_sec
+            target_secs = h * 3600 + m * 60
+
+            time_12h = format_12h_time(sched_time)
+
+            if last_run_key == current_run_key:
+                next_run_str = f"Tomorrow at {time_12h}"
+            elif now_secs < target_secs:
+                next_run_str = f"Today at {time_12h}"
+            else:
+                next_run_str = f"Tomorrow at {time_12h}"
+
+            AUTO_SCRAPE_STATUS["enabled"] = enabled
+            AUTO_SCRAPE_STATUS["schedule_time"] = sched_time
+            AUTO_SCRAPE_STATUS["schedule_query"] = query
+            AUTO_SCRAPE_STATUS["next_run"] = next_run_str if enabled else "Scheduler Stopped"
+
+            if enabled and not AUTO_SCRAPE_RUNNING:
+                diff_secs = now_secs - target_secs
+                # Trigger if minute matches OR within 5-minute grace window if saved right after minute
+                if (now_time == sched_time or (0 <= diff_secs < 300)) and last_run_key != current_run_key:
+                    print(f"[Auto Scraper Loop] SCHEDULE MATCHED! Triggering daily run at {sched_time} ({time_12h}) for: '{query}'")
+                    st["last_run_key"] = current_run_key
+                    st["last_run_date"] = today_date
+                    save_settings(st)
+
+                    AUTO_SCRAPE_STATUS["last_run"] = f"{today_date} {now_time}"
+                    AUTO_SCRAPE_STATUS["last_run_timestamp"] = time.time()
+                    AUTO_SCRAPE_STATUS["last_log"] = f"Scheduled daily scrape started for '{query}'"
+
+                    asyncio.create_task(run_autonomous_scrape_job(prompt=query, target_count=target))
         except Exception as e:
             print(f"[Auto Scraper Loop Exception] {e}")
-        await asyncio.sleep(60)
+
+        await asyncio.sleep(2)
 
 
 def scrape_real_estate_directory_leads(city, country, max_count=50):
@@ -786,40 +1053,119 @@ def scrape_real_estate_directory_leads(city, country, max_count=50):
     return leads
 
 
+DIRECTORY_DOMAINS = {
+    "justdial.com", "sulekha.com", "yellowpages.com", "yellowpages.co.in",
+    "facebook.com", "instagram.com", "yelp.com", "google.com", "mapquest.com",
+    "indiamart.com", "tradeindia.com", "bark.com", "thumbtack.com", "tripadvisor.com"
+}
+
+
+def verify_official_website(url: str) -> dict:
+    """Verifies whether a given URL is a standalone official business website or a 3rd-party directory listing."""
+    if not url or not url.startswith("http"):
+        return {"has_official_website": False, "status": "No Website (Web Dev Prospect)", "clean_url": ""}
+    
+    domain = urlparse(url).netloc.lower().replace("www.", "")
+    if any(dir_dom in domain for dir_dom in DIRECTORY_DOMAINS):
+        return {"has_official_website": False, "status": "Directory / Maps Listing Only", "clean_url": ""}
+    
+    return {"has_official_website": True, "status": "Official Website", "clean_url": url}
+
+
+def interpret_lead_prompt(prompt: str) -> dict:
+    """
+    AI Intent & Search Query Synthesizer.
+    Parses natural language prompt into structured search intents, locations, niches, and synthesized queries.
+    """
+    raw = (prompt or "").strip()
+    p_lower = raw.lower()
+
+    no_website = any(k in p_lower for k in ["no website", "without website", "without websites", "lacks website", "no official website", "justdial listings but no website", "justdial but no website"])
+    justdial = "justdial" in p_lower
+    maps = any(k in p_lower for k in ["google map", "gmap", "maps listing", "map listing", "location listing"])
+
+    location = ""
+    loc_match = re.search(r'(?i)\bin\s+([A-Za-z\s,]+?)(?=\s+(?:that|with|without|having|but|no|\d|$))', raw)
+    if loc_match:
+        location = loc_match.group(1).strip()
+
+    if not location:
+        words = raw.split()
+        for i, w in enumerate(words):
+            if w.lower() in ["in", "at", "near", "around"] and i + 1 < len(words):
+                location = " ".join(words[i+1:i+3]).strip()
+                break
+
+    if not location:
+        location = "Global"
+
+    niche = raw
+    if re.match(r'(?i)^(businesses|companies|shops|stores|leads|firms)\s+in\b', raw):
+        niche = "Local Businesses"
+    else:
+        for prefix in ["find", "search", "get", "scrape", "leads for"]:
+            if niche.lower().startswith(prefix):
+                niche = niche[len(prefix):].strip()
+        niche = re.sub(r'(?i)\bin\s+.*$', '', niche).strip()
+        niche = re.sub(r'(?i)\b(that|with|without|having|but|no|justdial|google maps|maps).*$', '', niche).strip()
+
+    if not niche or niche.lower() == location.lower():
+        niche = "Local Businesses"
+
+    queries = []
+    if justdial or "india" in location.lower() or any(c in location.lower() for c in ["gurgaon", "delhi", "mumbai", "bangalore", "pune", "noida", "hyderabad", "chennai"]):
+        queries.append(f"{niche} {location} justdial contact phone number address")
+        queries.append(f"{niche} in {location} phone number email info")
+
+    if no_website:
+        queries.append(f"{niche} {location} contact phone address directory")
+        queries.append(f"local {niche} in {location} contact details phone")
+        queries.append(f"{niche} office contact {location} address phone")
+    else:
+        queries.append(f"{niche} company {location} contact email phone website")
+        queries.append(f"{niche} agencies firm {location} official website contact us")
+        queries.append(f"best {niche} in {location} contact information")
+        queries.append(f"{niche} services provider {location} contact phone")
+
+    clean_queries = list(dict.fromkeys(queries))
+
+    return {
+        "raw_prompt": raw,
+        "niche": niche,
+        "location": location,
+        "no_website_intent": no_website,
+        "justdial_intent": justdial,
+        "maps_intent": maps,
+        "synthesized_queries": clean_queries
+    }
+
+
 def fetch_search_urls_multi(city, country, industry="Website & Software Development Companies", max_urls=180):
     urls = []
     seen_domains = set()
 
-    ind_lower = (industry or "").lower()
-    if "real estate" in ind_lower or "property" in ind_lower:
-        queries = [
-            f"real estate agency property dealers {city} {country} contact phone email",
-            f"property brokers real estate consultants {city} {country} office address",
-            f"real estate dealer company {city} {country} contact us phone",
-            f"builders property consultants {city} {country} phone email address",
-            f"real estate brokers in {city} {country} contact info"
-        ]
-    elif "it" in ind_lower or "cloud" in ind_lower:
-        queries = [
-            f"IT services cloud consulting firm {city} {country} contact",
-            f"managed IT solutions provider company {city} {country}",
-            f"cloud computing IT infrastructure firm {city} {country} email phone",
-            f"IT consulting services pvt ltd {city} {country} office address"
-        ]
-    else:
-        queries = [
-            f"software development company {city} {country} contact",
-            f"web development company pvt ltd {city} {country}",
-            f"custom software app development firm {city} {country} email phone",
-            f"IT software solutions company {city} {country} contact us",
-            f"mobile app development agency {city} {country} office address",
-            f"software consulting company {city} {country} contact info"
-        ]
+    # Use AI prompt interpreter for flexible requirement prompt analysis
+    prompt_str = industry or f"Local Businesses in {city}, {country}"
+    parsed = interpret_lead_prompt(prompt_str)
+    queries = list(parsed.get("synthesized_queries", []))
+    
+    niche = parsed.get("niche", "Local Businesses")
+    loc = parsed.get("location", f"{city}, {country}")
+
+    # Add dynamic rotational queries for fresh daily lead extractions
+    queries.extend([
+        f"{niche} {loc} contact phone email address",
+        f"local {niche} in {loc} verified directory listing",
+        f"top {niche} agency in {loc} phone number",
+        f"best {niche} office in {loc} contact details",
+        f"{niche} firm {loc} call address info"
+    ])
+    clean_queries = list(dict.fromkeys(queries))
 
     try:
         from ddgs import DDGS
         with DDGS() as ddgs:
-            for q in queries:
+            for q in clean_queries:
                 if len(urls) >= max_urls:
                     break
                 try:
@@ -827,8 +1173,9 @@ def fetch_search_urls_multi(city, country, industry="Website & Software Developm
                     for r in results:
                         href = r.get("href", "")
                         if href and href.startswith("http"):
-                            domain = urlparse(href).netloc.lower().replace("www.", "")
-                            if not any(ex in domain for ex in EXCLUDE_DOMAINS) and domain not in seen_domains:
+                            domain = urlparse(href).netloc.lower().replace("www.", "").strip()
+                            # Check both local seen_domains and global SEEN_DOMAINS to ensure fresh unvisited companies
+                            if not any(ex in domain for ex in EXCLUDE_DOMAINS) and domain not in seen_domains and domain not in SEEN_DOMAINS:
                                 seen_domains.add(domain)
                                 urls.append(href)
                                 if len(urls) >= max_urls:
@@ -866,143 +1213,204 @@ def fetch_search_urls_multi(city, country, industry="Website & Software Developm
 
 
 @app.get("/api/scrape/stream")
-async def stream_scrape(city: str, country: str, industry: str = "Website & Software Development Companies", target_count: int = 100):
+async def stream_scrape(
+    prompt: str = None,
+    city: str = None,
+    country: str = None,
+    industry: str = "Website & Software Development Companies",
+    target_count: int = 100
+):
+    prompt = sanitize_string(prompt, 300)
+    city = sanitize_string(city, 100)
+    country = sanitize_string(country, 100)
+    industry = sanitize_string(industry, 150)
+    try:
+        target_count = max(1, min(int(target_count), 500))
+    except (ValueError, TypeError):
+        target_count = 100
+
     async def event_generator():
-        yield f"data: {json.dumps({'type': 'log', 'message': f'Initializing multi-source search for 100 verified leads in {city}, {country}...'})}\n\n"
-        
-        urls = fetch_search_urls_multi(city, country, industry, max_urls=180)
+        global CANCEL_LIVE_DISCOVERY
+        CANCEL_LIVE_DISCOVERY = False
 
-        yield f"data: {json.dumps({'type': 'log', 'message': f'Discovered {len(urls)} target company domain URLs in {city}, {country}. Processing until 100 verified leads are gathered...'})}\n\n"
+        # Determine final search prompt (natural language or backwards-compatible parameters)
+        if prompt and prompt.strip():
+            user_prompt = prompt.strip()
+        else:
+            c = (city or "New York").strip()
+            co = (country or "USA").strip()
+            ind = (industry or "Software Development Companies").strip()
+            user_prompt = f"{ind} in {c}, {co}"
 
-        if not urls:
-            yield f"data: {json.dumps({'type': 'error', 'message': f'No company websites found for {city}, {country}. Try another city.'})}\n\n"
-            return
+        parsed_intent = interpret_lead_prompt(user_prompt)
+        niche = parsed_intent["niche"]
+        loc = parsed_intent["location"]
+        queries = parsed_intent["synthesized_queries"]
 
-        from playwright.async_api import async_playwright
+        nw_intent = parsed_intent["no_website_intent"]
+        yield f"data: {json.dumps({'type': 'log', 'message': f'AI Lead Discovery System initialized for prompt: \"{user_prompt}\"'})}\n\n"
+        yield f"data: {json.dumps({'type': 'log', 'message': f'Parsed Intent -> Target Niche: \"{niche}\" | Location: \"{loc}\" | No-Website Intent: {nw_intent}'})}\n\n"
+        yield f"data: {json.dumps({'type': 'log', 'message': f'Synthesized {len(queries)} dynamic search queries across public web sources...'})}\n\n"
 
         valid_lead_count = 0
+        seen_lead_keys = set()
 
-        # If Real Estate selected: First extract high-value no-website prospects from directories & map listings
-        if "real estate" in (industry or "").lower() or "property" in (industry or "").lower():
-            yield f"data: {json.dumps({'type': 'log', 'message': f'Searching for Real Estate Agents & Local Property Brokers (No-Website Hot Prospects)...'})}\n\n"
-            dir_leads = scrape_real_estate_directory_leads(city, country, max_count=40)
-            for dlead in dir_leads:
-                if valid_lead_count >= target_count:
-                    break
-                if not is_duplicate_lead(dlead):
-                    valid_lead_count += 1
-                    save_row_to_files(dlead)
-                    yield f"data: {json.dumps({'type': 'lead', 'data': dlead, 'valid_count': valid_lead_count})}\n\n"
-                    await asyncio.sleep(0.15)
+        # Step 1: Scrape search engine snippets & directory listings dynamically
+        PHONE_REGEX = re.compile(r'\(?\+?\b\d{1,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,5}\b')
+        EMAIL_REGEX = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
+
+        urls_to_crawl = []
 
         try:
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                context = await browser.new_context(
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-                    viewport={"width": 1280, "height": 800},
-                    extra_http_headers={"Accept-Language": "en-US,en;q=0.9", "Upgrade-Insecure-Requests": "1"}
-                )
-                page = await context.new_page()
-
-                for idx, url in enumerate(urls, 1):
-                    if valid_lead_count >= target_count:
-                        yield f"data: {json.dumps({'type': 'log', 'message': f'Target reached! Successfully collected {valid_lead_count} verified leads with valid contact info.'})}\n\n"
+            from ddgs import DDGS
+            with DDGS() as ddgs:
+                for q in queries:
+                    if CANCEL_LIVE_DISCOVERY:
+                        yield f"data: {json.dumps({'type': 'log', 'message': 'Live discovery stopped by user.'})}\n\n"
                         break
-
-                    # Check domain deduplication before scraping
-                    domain_clean = urlparse(url).netloc.replace("www.", "").lower()
-                    if domain_clean in SEEN_DOMAINS:
-                        yield f"data: {json.dumps({'type': 'log', 'message': f'Skipped {url} (Domain already in database).'})}\n\n"
-                        continue
-
-                    yield f"data: {json.dumps({'type': 'log', 'message': f'[{idx}/{len(urls)}] Extracting site {url} (Verified Leads: {valid_lead_count}/{target_count})...'})}\n\n"
-                    await asyncio.sleep(0.1)
-
+                    if valid_lead_count >= target_count:
+                        break
+                    yield f"data: {json.dumps({'type': 'log', 'message': f'Executing query: \"{q}\"...'})}\n\n"
                     try:
-                        await page.goto(url, wait_until="domcontentloaded", timeout=7000)
-                        await page.wait_for_timeout(500)
-                        html = await page.content()
-                        data = parse_html_deep(html, url)
+                        results = list(ddgs.text(q, max_results=30))
+                        for r in results:
+                            title = r.get("title", "")
+                            body = r.get("body", "")
+                            href = r.get("href", "")
+                            combined = f"{title} {body}"
 
-                        # If email or phone or address is missing, follow contact/about subpage
-                        if not (data["email"] and data["address"] and data["phone"]):
-                            soup = BeautifulSoup(html, "html.parser")
-                            sub_url = None
-                            for a in soup.find_all("a", href=True):
-                                text = a.get_text().lower()
-                                href = a["href"].lower()
-                                if ("contact" in text or "about" in text or "contact" in href or "about" in href) and not href.startswith("mailto"):
-                                    sub_url = urljoin(url, a["href"])
-                                    break
-                            if sub_url and sub_url != url:
-                                try:
-                                    await page.goto(sub_url, wait_until="domcontentloaded", timeout=6000)
-                                    await page.wait_for_timeout(500)
-                                    html2 = await page.content()
-                                    sub_data = parse_html_deep(html2, sub_url)
-                                    for key in ["company_name", "contact_name", "email", "phone", "address"]:
-                                        if not data[key] and sub_data[key]:
-                                            data[key] = sub_data[key]
-                                    for key, val in sub_data["social_media_links"].items():
-                                        if not data["social_media_links"][key] and val:
-                                            data["social_media_links"][key] = val
-                                except Exception:
-                                    pass
+                            phones = PHONE_REGEX.findall(combined)
+                            emails = EMAIL_REGEX.findall(combined)
 
-                    except Exception:
+                            clean_name = re.sub(r'(?i)(\||-|:)\s*(justdial|sulekha|facebook|contact|phone|address|reviews|yellowpages).*$', '', title).strip()
+                            clean_name = re.sub(r'(?i)\b(top|best|\d+)\b', '', clean_name).strip()
+
+                            if href and href.startswith("http"):
+                                web_info = verify_official_website(href)
+                                if web_info["has_official_website"]:
+                                    urls_to_crawl.append(href)
+
+                            if len(clean_name) >= 3 and (phones or emails):
+                                key = clean_name.lower()
+                                if key not in seen_lead_keys:
+                                    seen_lead_keys.add(key)
+                                    
+                                    web_info = verify_official_website(href)
+                                    web_status = web_info["status"]
+                                    web_val = web_info["clean_url"]
+
+                                    lead = {
+                                        "source_url": href,
+                                        "company_name": clean_name,
+                                        "contact_name": f"{niche.title()} Contact",
+                                        "email": emails[0] if emails else "",
+                                        "phone": phones[0] if phones else "",
+                                        "website": web_val,
+                                        "website_status": web_status,
+                                        "address": f"{loc}",
+                                        "linkedin": "", "twitter": "", "instagram": "", "facebook": "",
+                                        "raw_json": json.dumps({"title": title, "snippet": body}, ensure_ascii=False)
+                                    }
+
+                                    if is_valid_lead(lead) and not is_duplicate_lead(lead):
+                                        valid_lead_count += 1
+                                        save_row_to_files(lead)
+                                        yield f"data: {json.dumps({'type': 'lead', 'data': lead, 'valid_count': valid_lead_count})}\n\n"
+                                        await asyncio.sleep(0.15)
+
+                    except Exception as e:
+                        print(f"Query execution notice: {e}")
+        except Exception as e:
+            print(f"DDGS AI Discovery Notice: {e}")
+
+        # Step 2: Crawl standalone company websites using Playwright if target count not met
+        if valid_lead_count < target_count and urls_to_crawl:
+            yield f"data: {json.dumps({'type': 'log', 'message': f'Crawling {len(urls_to_crawl)} standalone company websites using Playwright...'})}\n\n"
+            from playwright.async_api import async_playwright
+
+            try:
+                async with async_playwright() as p:
+                    browser = await p.chromium.launch(headless=True)
+                    context = await browser.new_context(
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                        viewport={"width": 1280, "height": 800}
+                    )
+                    page = await context.new_page()
+
+                    for idx, url in enumerate(urls_to_crawl, 1):
+                        if CANCEL_LIVE_DISCOVERY:
+                            yield f"data: {json.dumps({'type': 'log', 'message': 'Playwright discovery stopped by user.'})}\n\n"
+                            break
+
+                        if valid_lead_count >= target_count:
+                            break
+
+                        domain_clean = urlparse(url).netloc.replace("www.", "").lower()
+                        if domain_clean in SEEN_DOMAINS:
+                            continue
+
+                        yield f"data: {json.dumps({'type': 'log', 'message': f'[{idx}/{len(urls_to_crawl)}] Extracting domain {url}...'})}\n\n"
                         try:
-                            import requests
-                            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-                            resp = requests.get(url, headers=headers, timeout=5)
-                            data = parse_html_deep(resp.text, url)
-                        except Exception:
-                            data = {
-                                "company_name": "", "contact_name": "", "email": "", "phone": "",
-                                "website": url, "address": "",
-                                "social_media_links": {"linkedin":"","twitter":"","instagram":"","facebook":""}
+                            await page.goto(url, wait_until="domcontentloaded", timeout=7000)
+                            await page.wait_for_timeout(400)
+                            html = await page.content()
+                            data = parse_html_deep(html, url)
+
+                            if not (data["email"] and data["address"] and data["phone"]):
+                                soup = BeautifulSoup(html, "html.parser")
+                                sub_url = None
+                                for a in soup.find_all("a", href=True):
+                                    text = a.get_text().lower()
+                                    href_val = a["href"].lower()
+                                    if ("contact" in text or "about" in text or "contact" in href_val or "about" in href_val) and not href_val.startswith("mailto"):
+                                        sub_url = urljoin(url, a["href"])
+                                        break
+                                if sub_url and sub_url != url:
+                                    try:
+                                        await page.goto(sub_url, wait_until="domcontentloaded", timeout=5000)
+                                        await page.wait_for_timeout(400)
+                                        html2 = await page.content()
+                                        sub_data = parse_html_deep(html2, sub_url)
+                                        for key in ["company_name", "contact_name", "email", "phone", "address"]:
+                                            if not data[key] and sub_data[key]:
+                                                data[key] = sub_data[key]
+                                    except Exception:
+                                        pass
+
+                            comp_name = data.get("company_name") or ""
+                            if is_junk_company_name(comp_name):
+                                comp_name = clean_company_name("", url)
+
+                            row = {
+                                "source_url": url,
+                                "company_name": comp_name,
+                                "contact_name": data.get("contact_name") or "",
+                                "email": data.get("email") or "",
+                                "phone": data.get("phone") or "",
+                                "website": url,
+                                "website_status": "Official Website",
+                                "address": data.get("address") or loc,
+                                "linkedin": data["social_media_links"].get("linkedin", ""),
+                                "twitter": data["social_media_links"].get("twitter", ""),
+                                "instagram": data["social_media_links"].get("instagram", ""),
+                                "facebook": data["social_media_links"].get("facebook", ""),
+                                "raw_json": json.dumps(data, ensure_ascii=False)
                             }
 
-                    comp_name = data.get("company_name") or ""
-                    if is_junk_company_name(comp_name):
-                        comp_name = clean_company_name("", url)
+                            if is_valid_lead(row) and not is_duplicate_lead(row):
+                                valid_lead_count += 1
+                                save_row_to_files(row)
+                                yield f"data: {json.dumps({'type': 'lead', 'data': row, 'valid_count': valid_lead_count})}\n\n"
+                                await asyncio.sleep(0.1)
 
-                    row = {
-                        "source_url": url,
-                        "company_name": comp_name,
-                        "contact_name": data.get("contact_name") or "",
-                        "email": data.get("email") or "",
-                        "phone": data.get("phone") or "",
-                        "website": data.get("website") or url,
-                        "address": data.get("address") or f"{city}, {country}",
-                        "linkedin": data["social_media_links"].get("linkedin", ""),
-                        "twitter": data["social_media_links"].get("twitter", ""),
-                        "instagram": data["social_media_links"].get("instagram", ""),
-                        "facebook": data["social_media_links"].get("facebook", ""),
-                        "raw_json": json.dumps(data, ensure_ascii=False)
-                    }
+                        except Exception as e:
+                            pass
 
-                    # STRICT FILTER: Skip completely if both email and phone are missing!
-                    if not is_valid_lead(row):
-                        yield f"data: {json.dumps({'type': 'log', 'message': f'Skipped {url} (No valid email or phone number found).'})}\n\n"
-                        continue
+                    await browser.close()
+            except Exception as e:
+                print(f"Playwright crawling exception: {e}")
 
-                    # DEDUPLICATION FILTER: Skip completely if domain or email already exists!
-                    if is_duplicate_lead(row):
-                        yield f"data: {json.dumps({'type': 'log', 'message': f'Skipped {comp_name} (Duplicate lead already in database).'})}\n\n"
-                        continue
-
-
-                    valid_lead_count += 1
-                    save_row_to_files(row)
-                    yield f"data: {json.dumps({'type': 'lead', 'data': row, 'valid_count': valid_lead_count})}\n\n"
-                    await asyncio.sleep(0.3)
-
-                await browser.close()
-        except Exception as e:
-            yield f"data: {json.dumps({'type': 'log', 'message': f'Extraction stream notice: {e}'})}\n\n"
-
-        yield f"data: {json.dumps({'type': 'done', 'message': f'Extraction finished. Total verified leads with contact details: {valid_lead_count}.'})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'message': f'AI Lead Discovery finished. Total qualified leads gathered: {valid_lead_count}.'})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
@@ -1040,10 +1448,13 @@ async def email_new_replies():
 @app.post("/api/email/send-now")
 async def email_send_now(request: Request):
     """Manually trigger sending to a specific lead email."""
-    body = await request.json()
-    lead_email = body.get("lead_email", "").strip()
-    if not lead_email:
-        return JSONResponse({"error": "lead_email is required"}, status_code=400)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    lead_email = sanitize_string(body.get("lead_email", ""), 150)
+    if not lead_email or not validate_email_str(lead_email):
+        return JSONResponse({"error": "Valid lead_email format is required"}, status_code=400)
     result = email_agent.manually_send_to_lead(lead_email)
     return JSONResponse(result)
 
@@ -1069,18 +1480,30 @@ async def email_resume():
 @app.get("/api/auto-scrape/status")
 async def auto_scrape_status():
     """Get status of the daily 24/7 autonomous scraper engine."""
+    st_cfg = load_settings()
     st = dict(AUTO_SCRAPE_STATUS)
-    st["enabled"] = AUTO_SCRAPE_ENABLED
+    st["enabled"] = st_cfg.get("schedule_enabled", True)
     st["is_running"] = AUTO_SCRAPE_RUNNING
+    st["schedule_time"] = st_cfg.get("schedule_time", "09:00")
+    st["schedule_query"] = st_cfg.get("schedule_query", "")
     return JSONResponse(st)
 
 
 @app.post("/api/auto-scrape/toggle")
 async def auto_scrape_toggle():
     """Enable or disable the autonomous daily scraper."""
-    global AUTO_SCRAPE_ENABLED
-    AUTO_SCRAPE_ENABLED = not AUTO_SCRAPE_ENABLED
-    return JSONResponse({"status": "updated", "enabled": AUTO_SCRAPE_ENABLED})
+    global CANCEL_CURRENT_SCRAPE, CANCEL_LIVE_DISCOVERY, AUTO_SCRAPE_RUNNING
+    st = load_settings()
+    new_state = not st.get("schedule_enabled", True)
+    st["schedule_enabled"] = new_state
+    save_settings(st)
+    if not new_state:
+        CANCEL_CURRENT_SCRAPE = True
+        CANCEL_LIVE_DISCOVERY = True
+        AUTO_SCRAPE_RUNNING = False
+        AUTO_SCRAPE_STATUS["status"] = "idle"
+        AUTO_SCRAPE_STATUS["last_log"] = "Auto-scraper paused by user."
+    return JSONResponse({"status": "updated", "enabled": new_state})
 
 
 @app.post("/api/auto-scrape/trigger-now")
@@ -1089,10 +1512,116 @@ async def auto_scrape_trigger_now():
     global AUTO_SCRAPE_RUNNING
     if AUTO_SCRAPE_RUNNING:
         return JSONResponse({"status": "already_running", "message": "Scrape job is currently in progress."})
-    asyncio.create_task(run_autonomous_scrape_job())
-    return JSONResponse({"status": "triggered", "message": "Autonomous 100 genuine lead scrape job started."})
+    st = load_settings()
+    asyncio.create_task(run_autonomous_scrape_job(prompt=st.get("schedule_query"), target_count=st.get("daily_target", 100)))
+    return JSONResponse({"status": "triggered", "message": "Autonomous lead scrape job started."})
+
+
+# SETTINGS & SCHEDULER ENDPOINTS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/settings")
+async def get_settings():
+    """Get current scheduler & automation settings."""
+    st = load_settings()
+    st["auto_scrape_running"] = AUTO_SCRAPE_RUNNING
+    return JSONResponse(st)
+
+
+@app.post("/api/settings")
+async def update_settings(req: Request):
+    """Update scheduler & automation settings with strict validation."""
+    try:
+        data = await req.json()
+    except Exception:
+        return JSONResponse({"status": "error", "message": "Invalid JSON payload"}, status_code=400)
+
+    st = load_settings()
+
+    if "schedule_enabled" in data:
+        st["schedule_enabled"] = bool(data["schedule_enabled"])
+    if "schedule_time" in data:
+        new_time = sanitize_string(str(data["schedule_time"]), 10)
+        if re.match(r'^\d{1,2}:\d{2}$', new_time):
+            if st.get("schedule_time") != new_time:
+                st["last_run_key"] = ""
+            st["schedule_time"] = new_time
+            time_parts = new_time.split(":")
+            h = time_parts[0].zfill(2)
+            m = time_parts[1].zfill(2)
+            try:
+                st["cron_expression"] = f"{int(m)} {int(h)} * * *"
+            except Exception:
+                st["cron_expression"] = "0 9 * * *"
+    if "schedule_query" in data:
+        st["schedule_query"] = sanitize_string(str(data["schedule_query"]), 300)
+    if "daily_target" in data:
+        try:
+            st["daily_target"] = max(1, min(int(data["daily_target"]), 1000))
+        except (ValueError, TypeError):
+            pass
+    if "auto_email_send" in data:
+        st["auto_email_send"] = bool(data["auto_email_send"])
+    if "email_delay_seconds" in data:
+        try:
+            st["email_delay_seconds"] = max(10, min(int(data["email_delay_seconds"]), 86400))
+        except (ValueError, TypeError):
+            pass
+
+    save_settings(st)
+    return JSONResponse({"status": "success", "message": "Settings updated successfully!", "settings": st})
+
+
+@app.post("/api/scrape/stop")
+async def stop_all_scraping():
+    """Immediately stop all active scraping processes (autonomous & live discovery)."""
+    global CANCEL_CURRENT_SCRAPE, CANCEL_LIVE_DISCOVERY, AUTO_SCRAPE_RUNNING
+    CANCEL_CURRENT_SCRAPE = True
+    CANCEL_LIVE_DISCOVERY = True
+    AUTO_SCRAPE_RUNNING = False
+    AUTO_SCRAPE_STATUS["status"] = "idle"
+    AUTO_SCRAPE_STATUS["last_log"] = "Scraping session stopped by user."
+    return JSONResponse({"status": "stopped", "message": "All active scraping processes stopped."})
+
+
+@app.post("/api/scheduler/stop")
+async def stop_scheduler():
+    """Stop/Pause the automated daily cron scheduler and active jobs."""
+    global CANCEL_CURRENT_SCRAPE, CANCEL_LIVE_DISCOVERY, AUTO_SCRAPE_RUNNING
+    CANCEL_CURRENT_SCRAPE = True
+    CANCEL_LIVE_DISCOVERY = True
+    AUTO_SCRAPE_RUNNING = False
+    AUTO_SCRAPE_STATUS["status"] = "idle"
+    AUTO_SCRAPE_STATUS["last_log"] = "Automated daily scheduler stopped."
+    st = load_settings()
+    st["schedule_enabled"] = False
+    save_settings(st)
+    return JSONResponse({"status": "stopped", "message": "Automated daily scheduler stopped.", "schedule_enabled": False})
+
+
+@app.post("/api/scheduler/start")
+async def start_scheduler():
+    """Start/Resume the automated daily cron scheduler."""
+    st = load_settings()
+    st["schedule_enabled"] = True
+    save_settings(st)
+    return JSONResponse({"status": "started", "message": "Automated daily scheduler activated.", "schedule_enabled": True})
+
+
+@app.post("/api/scheduler/test-now")
+async def test_scheduler_now():
+    """Immediately trigger a test run of the scheduled requirement query."""
+    global AUTO_SCRAPE_RUNNING
+    if AUTO_SCRAPE_RUNNING:
+        return JSONResponse({"status": "already_running", "message": "Scrape job is currently running."})
+    st = load_settings()
+    query = st.get("schedule_query", "real estate agents in Gurgaon without website")
+    target = st.get("daily_target", 100)
+    asyncio.create_task(run_autonomous_scrape_job(prompt=query, target_count=target))
+    return JSONResponse({"status": "triggered", "message": f"Test run started for query: '{query}'"})
 
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+

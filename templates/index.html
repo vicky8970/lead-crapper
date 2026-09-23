@@ -1,977 +1,1255 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Software Leads Scraper — Live B2B Intelligence</title>
+    <title>LeadScraper AI — Real-time Business Intelligence</title>
+    <script>
+        // Security Console Shield: Prevent network/API/error data leakage to browser Developer Tools
+        (function() {
+            var noop = function() {};
+            window.console = window.console || {};
+            window.console.log = noop;
+            window.console.error = noop;
+            window.console.warn = noop;
+            window.console.info = noop;
+            window.console.debug = noop;
+        })();
+    </script>
+    <!-- Inter Font -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-        rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Tabler Icons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
     <style>
+        :root {
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        * { box-sizing: border-box; }
         body {
-            font-family: 'Inter', sans-serif;
-            background-color: #0b0f19;
-            color: #e2e8f0;
+            margin: 0;
+            padding: 20px;
+            background: #F4F4F0;
+            font-family: var(--font-sans);
+            color: #0C0C0C;
+        }
+        
+        .sidebar-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            font-size: 13px;
+            color: #6B6B66;
+            text-decoration: none;
+        }
+        .sidebar-item:hover {
+            background: #F0F0EC;
+            color: #0C0C0C;
+        }
+        .sidebar-item.active {
+            background: #E6F1FB;
+            color: #185FA5;
+            font-weight: 500;
+        }
+        .sidebar-item.active i {
+            color: #185FA5 !important;
         }
 
-        .font-mono {
-            font-family: 'JetBrains Mono', monospace;
-        }
-
-        .glass-panel {
-            background: rgba(17, 24, 39, 0.75);
-            backdrop-filter: blur(12px);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-        }
-
-        .glow-border:focus-within {
-            border-color: #3b82f6;
-            box-shadow: 0 0 15px rgba(59, 130, 246, 0.3);
-        }
-
-        .pulse-dot {
-            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-        }
-
-        @keyframes pulse {
-
-            0%,
-            100% {
-                opacity: 1;
-            }
-
-            50% {
-                opacity: .3;
-            }
-        }
-
-        /* Custom scrollbars */
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
-        }
-
-        ::-webkit-scrollbar-track {
-            background: #0f172a;
-        }
-
-        ::-webkit-scrollbar-thumb {
-            background: #334155;
-            border-radius: 4px;
-        }
-
-        ::-webkit-scrollbar-thumb:hover {
-            background: #475569;
-        }
-
-        /* Toast notifications */
+        /* Toast Notifications */
         .toast-container {
             position: fixed;
-            top: 80px;
+            bottom: 24px;
             right: 24px;
             z-index: 9999;
             display: flex;
             flex-direction: column;
-            gap: 12px;
-            pointer-events: none;
+            gap: 10px;
+            max-width: 380px;
+            width: 100%;
         }
-
         .toast {
-            pointer-events: auto;
-            background: rgba(16, 185, 129, 0.15);
-            border: 1px solid rgba(16, 185, 129, 0.4);
-            backdrop-filter: blur(16px);
-            border-radius: 12px;
-            padding: 14px 18px;
-            min-width: 340px;
-            max-width: 420px;
-            animation: slideInToast 0.4s ease-out;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+            background: #ffffff;
+            border: 0.5px solid #E5E5E0;
+            border-left: 4px solid #3B6D11;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+            border-radius: 10px;
+            padding: 12px 16px;
+            animation: slideInToast 0.3s ease forwards;
         }
-
-        .toast.toast-exit {
-            animation: slideOutToast 0.3s ease-in forwards;
-        }
-
         @keyframes slideInToast {
-            from {
-                opacity: 0;
-                transform: translateX(60px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateX(0);
-            }
-        }
-
-        @keyframes slideOutToast {
-            from {
-                opacity: 1;
-                transform: translateX(0);
-            }
-
-            to {
-                opacity: 0;
-                transform: translateX(60px);
-            }
-        }
-
-        .status-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 2px 10px;
-            border-radius: 9999px;
-            font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .status-sent {
-            background: rgba(59, 130, 246, 0.15);
-            color: #60a5fa;
-            border: 1px solid rgba(59, 130, 246, 0.3);
-        }
-
-        .status-replied {
-            background: rgba(16, 185, 129, 0.15);
-            color: #34d399;
-            border: 1px solid rgba(16, 185, 129, 0.3);
-        }
-
-        .status-failed {
-            background: rgba(239, 68, 68, 0.15);
-            color: #f87171;
-            border: 1px solid rgba(239, 68, 68, 0.3);
-        }
-
-        .status-queued {
-            background: rgba(251, 191, 36, 0.15);
-            color: #fbbf24;
-            border: 1px solid rgba(251, 191, 36, 0.3);
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
         }
     </style>
 </head>
+<body>
 
-<body class="min-h-screen flex flex-col">
+<div style="background:#ffffff;border-radius:14px;border:0.5px solid #E5E5E0;overflow:hidden;font-family:var(--font-sans);display:flex;max-width:1400px;margin:0 auto;box-shadow:0 8px 30px rgba(0,0,0,0.04);min-height:90vh;">
 
-    <!-- Top Navigation Header -->
-    <header class="glass-panel sticky top-0 z-50 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-            <div
-                class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                <i class="fa-solid me-0 fa-radar text-white text-lg"></i>
+  <!-- Sidebar -->
+  <div style="width:220px;background:#FAFAF8;border-right:0.5px solid #E5E5E0;padding:1.25rem 1rem;flex-shrink:0;display:flex;flex-direction:column;justify-content:space-between;">
+    <div>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:1.75rem;">
+        <div style="width:32px;height:32px;border-radius:8px;background:#378ADD;display:flex;align-items:center;justify-content:center;">
+          <i class="ti ti-target-arrow" style="color:#fff;font-size:18px;"></i>
+        </div>
+        <span style="font-size:15px;font-weight:600;color:#0C0C0C;letter-spacing:-0.2px;">LeadScraper</span>
+      </div>
+      
+      <div style="display:flex;flex-direction:column;gap:3px;">
+        <a onclick="switchTab('discover')" id="nav-discover" class="sidebar-item active">
+          <i class="ti ti-target-arrow" style="color:#6B6B66;font-size:16px;"></i><span>Discover</span>
+        </a>
+        <a onclick="switchTab('leads')" id="nav-leads" class="sidebar-item">
+          <i class="ti ti-list-details" style="color:#6B6B66;font-size:16px;"></i><span>Leads</span>
+        </a>
+        <a onclick="switchTab('autoscraper')" id="nav-autoscraper" class="sidebar-item">
+          <i class="ti ti-robot" style="color:#6B6B66;font-size:16px;"></i><span>Auto scraper</span>
+        </a>
+        <a onclick="switchTab('emailagent')" id="nav-emailagent" class="sidebar-item">
+          <i class="ti ti-send" style="color:#6B6B66;font-size:16px;"></i><span>Email agent</span>
+        </a>
+        <a onclick="switchTab('settings')" id="nav-settings" class="sidebar-item">
+          <i class="ti ti-settings" style="color:#6B6B66;font-size:16px;"></i><span>Settings</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Pro Card -->
+    <div style="background:#fff;border:0.5px solid #E5E5E0;border-radius:10px;padding:12px;">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+        <span style="font-size:11px;font-weight:600;color:#0C447C;background:#E6F1FB;padding:2px 6px;border-radius:5px;">Pro</span>
+      </div>
+      <p style="font-size:11px;color:#6B6B66;margin:0;line-height:1.5;">Unlimited scrapes and 24/7 email automation.</p>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <div style="flex:1;padding:1.5rem 1.75rem;min-width:0;display:flex;flex-direction:column;gap:1.5rem;">
+
+    <!-- Dashboard View (Discover, Leads, Auto scraper, Email agent) -->
+    <div id="view-dashboard" style="display:flex;flex-direction:column;gap:1.5rem;">
+
+      <!-- Top bar -->
+      <div id="section-discover-header" style="display:flex;align-items:center;justify-content:space-between;">
+        <div>
+          <h1 id="pageTitle" style="font-size:19px;font-weight:600;color:#0C0C0C;margin:0;letter-spacing:-0.2px;">Discover leads</h1>
+          <p id="pageSubTitle" style="font-size:13px;color:#6B6B66;margin:4px 0 0;">Real-time software and website development company intelligence</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="statusBadge" style="font-size:12px;color:#3B6D11;background:#EAF3DE;padding:5px 12px;border-radius:20px;display:flex;align-items:center;gap:6px;font-weight:500;">
+            <i class="ti ti-circle-filled" style="font-size:8px;"></i>
+            <span id="statusText">Idle</span>
+          </span>
+          <button onclick="downloadExport('xlsx')" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <i class="ti ti-download" style="font-size:15px;"></i>Export
+          </button>
+          <button onclick="downloadExport('csv')" title="Download CSV" style="background:#fff;color:#0C0C0C;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <i class="ti ti-file-text" style="font-size:15px;"></i>CSV
+          </button>
+          <button onclick="clearData()" title="Clear all data" style="background:#fff;color:#A32D2D;border:0.5px solid #F09595;border-radius:8px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+            <i class="ti ti-trash" style="font-size:15px;"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Prompt Bar -->
+      <div id="section-discover-prompt">
+        <div style="border:1px solid #378ADD;border-radius:12px;padding:0.75rem 1rem;display:flex;align-items:center;gap:10px;background:#fff;box-shadow:0 2px 10px rgba(55,138,221,0.08);">
+          <i class="ti ti-wand" style="color:#378ADD;font-size:18px;"></i>
+          <input id="aiPromptInput" type="text" value="dentists in mumbai without websites" placeholder="Enter requirement, e.g. dentists in mumbai without websites" style="flex:1;border:none;outline:none;font-size:14px;color:#0C0C0C;font-family:inherit;background:transparent;">
+          <button id="btnStartScrape" onclick="startScraping()" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-sparkles" style="font-size:15px;"></i>Discover leads
+          </button>
+          <button id="btnStopScrape" onclick="stopScraping()" disabled style="background:#FCEBEB;color:#791F1F;border:0.5px solid #F09595;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:none;">
+            Stop
+          </button>
+        </div>
+
+        <!-- Quick Prompt Chips -->
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;margin-top:8px;">
+          <span style="color:#6B6B66;font-weight:500;margin-right:2px;">Quick Prompts:</span>
+          <button onclick="setPrompt('dentists in Mumbai without websites')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Dentists in Mumbai without websites</button>
+          <button onclick="setPrompt('businesses in Gurgaon with Justdial listings but no website')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Gurgaon Justdial leads no website</button>
+          <button onclick="setPrompt('real estate agents in New York with phone numbers')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Real estate agents in New York</button>
+          <button onclick="setPrompt('software development agencies in London')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Software agencies in London</button>
+        </div>
+      </div>
+
+      <!-- Metrics Cards -->
+      <div id="section-metrics" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">
+        <div style="background:#F7F9FC;border-radius:10px;padding:14px;border:0.5px solid #E5E5E0;">
+          <div style="font-size:11px;color:#6B6B66;margin-bottom:4px;font-weight:500;">Companies</div>
+          <div id="statTotalScraped" style="font-size:20px;font-weight:500;color:#0C0C0C;">0</div>
+        </div>
+        <div style="background:#F7F9FC;border-radius:10px;padding:14px;border:0.5px solid #E5E5E0;">
+          <div style="font-size:11px;color:#6B6B66;margin-bottom:4px;font-weight:500;">Emails found</div>
+          <div id="statValidEmails" style="font-size:20px;font-weight:500;color:#0C0C0C;">0</div>
+        </div>
+        <div style="background:#F7F9FC;border-radius:10px;padding:14px;border:0.5px solid #E5E5E0;">
+          <div style="font-size:11px;color:#6B6B66;margin-bottom:4px;font-weight:500;">Phone numbers</div>
+          <div id="statValidPhones" style="font-size:20px;font-weight:500;color:#0C0C0C;">0</div>
+        </div>
+        <div style="background:#FCEBEB;border-radius:10px;padding:14px;border:0.5px solid #F09595;">
+          <div style="font-size:11px;color:#A32D2D;margin-bottom:4px;font-weight:500;">No website</div>
+          <div id="statNoWebsite" style="font-size:20px;font-weight:500;color:#791F1F;">0</div>
+        </div>
+      </div>
+
+      <!-- Live Terminal Stream (Activity Log) -->
+      <div id="section-terminal" style="border:0.5px solid #E5E5E0;border-radius:10px;background:#FAFAF8;overflow:hidden;">
+        <div style="padding:8px 14px;border-bottom:0.5px solid #E5E5E0;display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:12px;font-weight:500;color:#6B6B66;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-terminal" style="color:#378ADD;font-size:14px;"></i>Live Activity Stream
+          </span>
+          <span id="logStatusText" style="font-size:11px;color:#6B6B66;">Ready for AI Lead Discovery...</span>
+        </div>
+        <div id="terminalLog" style="height:65px;overflow-y:auto;padding:8px 14px;font-family:monospace;font-size:11px;color:#4A4A46;line-height:1.6;">
+          <div>[System] Enter any requirement prompt above and click <strong>Discover leads</strong> to start extraction.</div>
+        </div>
+      </div>
+
+      <!-- Live Results Table -->
+      <div id="section-leads" style="border:0.5px solid #E5E5E0;border-radius:12px;overflow:hidden;background:#fff;">
+        <div style="padding:11px 16px;border-bottom:0.5px solid #E5E5E0;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-size:13px;font-weight:500;color:#0C0C0C;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-list-details" style="color:#378ADD;font-size:16px;"></i>Live results
+          </span>
+          <input type="text" id="tableSearch" onkeyup="filterTable()" placeholder="Search results..." style="border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:12px;outline:none;width:180px;">
+        </div>
+        
+        <div style="overflow-x:auto;">
+          <table style="width:100%;font-size:12px;border-collapse:collapse;">
+            <thead>
+              <tr style="color:#6B6B66;text-align:left;background:#FAFAF8;border-bottom:0.5px solid #E5E5E0;">
+                <th style="padding:8px 16px;font-weight:400;">Company</th>
+                <th style="padding:8px;font-weight:400;">Email</th>
+                <th style="padding:8px;font-weight:400;">Phone</th>
+                <th style="padding:8px;font-weight:400;">Address</th>
+                <th style="padding:8px 16px;font-weight:400;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="leadTableBody">
+              <tr id="emptyRow">
+                <td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">
+                  No leads scraped yet. Click <strong>Discover leads</strong> to extract business leads.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Bottom Cards: Auto Scraper & Email Agent -->
+      <div id="section-bottom-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        
+        <!-- Auto Scraper Card -->
+        <div id="section-autoscraper" style="border:0.5px solid #E5E5E0;border-radius:12px;padding:1.25rem 1.4rem;background:#fff;display:flex;flex-direction:column;justify-content:space-between;min-height:165px;">
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+              <span style="font-size:14px;font-weight:600;color:#0C0C0C;display:flex;align-items:center;gap:8px;">
+                <i class="ti ti-robot" style="color:#378ADD;font-size:18px;"></i>Auto scraper
+              </span>
+              <span id="autoScraperBadge" style="font-size:11px;color:#3B6D11;background:#EAF3DE;padding:3px 10px;border-radius:20px;font-weight:500;">Active</span>
+            </div>
+            <div style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:8px;padding:10px 14px;margin-bottom:14px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                <span id="autoScrapeProgressText" style="font-size:12px;color:#6B6B66;font-weight:500;">0 / 100 leads · Global Rotation</span>
+                <span style="font-size:11px;color:#378ADD;font-weight:600;">24/7 Engine</span>
+              </div>
+              <div style="height:6px;background:#EDEDE8;border-radius:4px;overflow:hidden;">
+                <div id="autoScrapeProgressBar" style="width:0%;height:100%;background:#378ADD;transition:width 0.4s ease;"></div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <button onclick="triggerAutoScrapeNow()" id="btnTriggerAutoNow" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:6px;">
+              <i class="ti ti-play" style="font-size:14px;"></i>Run 100 Leads Now
+            </button>
+            <button onclick="toggleAutoScraper()" id="btnToggleAutoScraper" style="background:#FAFAF8;color:#6B6B66;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 14px;font-size:12px;font-weight:500;cursor:pointer;">
+              <span id="toggleAutoText">Pause Auto Scraper</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Email Agent Card -->
+        <div id="section-emailagent" style="border:0.5px solid #E5E5E0;border-radius:12px;padding:1.25rem 1.4rem;background:#fff;display:flex;flex-direction:column;justify-content:space-between;min-height:165px;">
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+              <span style="font-size:14px;font-weight:600;color:#0C0C0C;display:flex;align-items:center;gap:8px;">
+                <i class="ti ti-send" style="color:#378ADD;font-size:18px;"></i>Email agent
+              </span>
+              <span id="emailAgentBadge" style="font-size:11px;color:#3B6D11;background:#EAF3DE;padding:3px 10px;border-radius:20px;font-weight:500;">24/7 Active</span>
+            </div>
+            <!-- Equal grid spacing from left to right for Sent, Replies, Queue -->
+            <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:8px;margin-bottom:14px;background:#FAFAF8;padding:10px 12px;border-radius:8px;border:0.5px solid #E5E5E0;text-align:center;">
+              <div style="border-right:0.5px solid #E5E5E0;">
+                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Sent</div>
+                <div id="emailSentCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              </div>
+              <div style="border-right:0.5px solid #E5E5E0;">
+                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Replies</div>
+                <div id="emailRepliesCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              </div>
+              <div>
+                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Queue</div>
+                <div id="emailQueueCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <button onclick="toggleEmailPauseResume()" id="btnToggleEmailAgent" style="background:#FAFAF8;color:#6B6B66;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 14px;font-size:12px;font-weight:500;cursor:pointer;">
+              <span id="toggleEmailText">Pause Email Agent</span>
+            </button>
+            <button onclick="toggleCampaignTable()" style="background:#E6F1FB;color:#185FA5;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:6px;">
+              <i class="ti ti-list" style="font-size:14px;"></i>View Log
+            </button>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Email Campaign History (Collapsible) -->
+      <div id="campaignHistoryPanel" style="display:none;border:0.5px solid #E5E5E0;border-radius:12px;overflow:hidden;background:#fff;">
+        <div style="padding:10px 16px;border-bottom:0.5px solid #E5E5E0;display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:13px;font-weight:500;color:#0C0C0C;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-mail-forward" style="color:#378ADD;font-size:15px;"></i>Email Campaign Outreach History
+          </span>
+          <button onclick="refreshCampaigns()" style="background:none;border:none;color:#6B6B66;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:4px;">
+            <i class="ti ti-refresh" style="font-size:13px;"></i>Refresh
+          </button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%;font-size:12px;border-collapse:collapse;">
+            <thead>
+              <tr style="color:#6B6B66;text-align:left;background:#FAFAF8;border-bottom:0.5px solid #E5E5E0;">
+                <th style="padding:8px 16px;font-weight:400;">Company</th>
+                <th style="padding:8px;font-weight:400;">Email</th>
+                <th style="padding:8px;font-weight:400;">Subject</th>
+                <th style="padding:8px;font-weight:400;">Sent At</th>
+                <th style="padding:8px 16px;font-weight:400;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="campaignTableBody">
+              <tr id="emptyCampaignRow">
+                <td colspan="5" style="text-align:center;padding:20px;color:#6B6B66;">No email campaigns dispatched yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Settings View (Automated Cron Scheduler & System Preferences) -->
+    <div id="view-settings" style="display:none;flex-direction:column;gap:1.25rem;">
+      
+      <!-- Settings Header -->
+      <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:10px;border-bottom:0.5px solid #E5E5E0;">
+        <div>
+          <h2 style="font-size:18px;font-weight:600;color:#0C0C0C;margin:0;letter-spacing:-0.2px;">Settings & Automated Scheduler</h2>
+          <p style="font-size:13px;color:#6B6B66;margin:4px 0 0;">Configure daily cron schedule time, prompt queries, lead goals, and email outreach automation</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="schedulerBadge" style="font-size:12px;color:#3B6D11;background:#EAF3DE;padding:6px 14px;border-radius:20px;font-weight:500;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-circle-filled" style="font-size:8px;"></i>
+            <span id="schedulerBadgeText">Scheduler Active · Daily at 09:00 AM</span>
+          </span>
+          <button id="btnSaveSettings" onclick="saveSchedulerSettings()" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <i class="ti ti-device-floppy" style="font-size:16px;"></i>Save Settings
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 1: Time Scheduler & Automated Cron Engine -->
+      <div style="background:#fff;border:0.5px solid #E5E5E0;border-radius:12px;padding:1.25rem;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;padding-bottom:0.75rem;border-bottom:0.5px solid #F0F0EC;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:32px;height:32px;border-radius:8px;background:#E6F1FB;display:flex;align-items:center;justify-content:center;">
+              <i class="ti ti-clock-play" style="color:#185FA5;font-size:18px;"></i>
             </div>
             <div>
-                <h1 class="text-lg font-bold text-white tracking-wide">LeadScraper AI <span
-                        class="text-xs bg-blue-500/20 text-blue-400 font-mono px-2 py-0.5 rounded border border-blue-500/30">PRO</span>
-                </h1>
-                <p class="text-xs text-slate-400">Real-Time Software & Website Development Company Intelligence</p>
+              <h3 style="font-size:14px;font-weight:600;color:#0C0C0C;margin:0;">Automated Daily Cron Scheduler</h3>
+              <p style="font-size:12px;color:#6B6B66;margin:2px 0 0;">Configure exact daily run time and automatic email outreach triggers</p>
             </div>
-        </div>
-
-        <div class="flex items-center space-x-4">
-            <div id="statusBadge"
-                class="hidden items-center space-x-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs font-mono text-slate-300">
-                <span class="w-2 h-2 rounded-full bg-emerald-500 pulse-dot"></span>
-                <span id="statusText">IDLE</span>
-            </div>
-            <a href="/api/download/xlsx" id="btnExportXlsx"
-                class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition flex items-center space-x-2 shadow-lg shadow-emerald-600/20">
-                <i class="fa-solid fa-file-excel"></i>
-                <span>Export Excel</span>
-            </a>
-            <a href="/api/download/csv" id="btnExportCsv"
-                class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition flex items-center space-x-2">
-                <i class="fa-solid fa-file-csv"></i>
-                <span>Export CSV</span>
-            </a>
-            <button onclick="clearData()" id="btnClear"
-                class="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 border border-rose-500/30 text-xs font-medium transition flex items-center space-x-1.5">
-                <i class="fa-solid fa-trash-can"></i>
-                <span>Clear All Data</span>
+          </div>
+          <!-- Stop / Start Automation Buttons -->
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="btnStartScheduler" onclick="toggleScheduler(true)" style="background:#EAF3DE;color:#27500A;border:0.5px solid #639922;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
+              <i class="ti ti-play" style="font-size:14px;"></i>Start Automation
             </button>
-        </div>
-    </header>
-
-
-    <!-- Main Content Container -->
-    <main class="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
-
-        <!-- Search & Control Panel -->
-        <div class="glass-panel rounded-2xl p-6 shadow-2xl relative overflow-hidden">
-            <div class="absolute -right-20 -top-20 w-60 h-60 bg-blue-600/10 rounded-full blur-3xl pointer-events-none">
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-
-                <!-- Target Industry -->
-                <div>
-                    <label class="block text-xs font-medium text-slate-400 mb-1.5">Target Industry / Niche</label>
-                    <select id="industrySelect"
-                        class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
-                        <option value="Real Estate Agents & Property Brokers">🏠 Real Estate Agents & Property Brokers
-                            (No-Website Prospects)</option>
-                        <option value="Real Estate Agencies & Developers">🏢 Real Estate Agencies</option>
-                        <option value="Software & Website Development Companies">💻 Website & Software Development
-                            Companies</option>
-                        <option value="IT Services & Cloud Consulting Firms">☁️ IT Services & Cloud Consulting Firms
-                        </option>
-                        <option value="SaaS & Custom App Development Companies">📱 SaaS & Mobile App Development
-                            Companies</option>
-                    </select>
-                </div>
-
-                <!-- Country Selector -->
-                <div>
-                    <label class="block text-xs font-medium text-slate-400 mb-1.5">Country</label>
-                    <select id="countrySelect"
-                        class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
-                        onchange="onCountryChange()">
-                        <option value="USA">🇺🇸 United States (USA)</option>
-                        <option value="Israel">🇮🇱 Israel</option>
-                        <option value="India">🇮🇳 India</option>
-                        <option value="United Kingdom">🇬🇧 United Kingdom</option>
-                        <option value="Canada">🇨🇦 Canada</option>
-                        <option value="Australia">🇦🇺 Australia</option>
-                        <option value="Germany">🇩🇪 Germany</option>
-                    </select>
-                </div>
-
-                <!-- City Selector / Custom City -->
-                <div>
-                    <label class="block text-xs font-medium text-slate-400 mb-1.5">City (Select or Type Custom)</label>
-                    <div class="relative">
-                        <input type="text" id="cityInput" list="cityList"
-                            placeholder="e.g. Tel Aviv, New York, Bangalore..."
-                            class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500">
-                        <datalist id="cityList">
-                            <!-- Populated dynamically via JS -->
-                        </datalist>
-                    </div>
-                </div>
-
-                <!-- Action Button -->
-                <div class="flex space-x-2">
-                    <button id="btnStartScrape" onclick="startScraping()"
-                        class="flex-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition shadow-lg shadow-blue-600/30 flex items-center justify-center space-x-2">
-                        <i class="fa-solid fa-bolt"></i>
-                        <span>Start Real-Time Scrape</span>
-                    </button>
-                    <button id="btnStopScrape" onclick="stopScraping()" disabled
-                        class="bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 border border-rose-500/30 font-medium py-2.5 px-3 rounded-xl text-sm transition disabled:opacity-40 disabled:cursor-not-allowed">
-                        <i class="fa-solid fa-stop"></i>
-                    </button>
-                </div>
-
-            </div>
+            <button id="btnStopScheduler" onclick="toggleScheduler(false)" style="background:#FCEBEB;color:#791F1F;border:0.5px solid #F09595;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
+              <i class="ti ti-player-stop" style="font-size:14px;"></i>Stop Automation
+            </button>
+          </div>
         </div>
 
-        <!-- Metric Counter Cards -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
-                <div class="w-12 h-12 rounded-lg bg-blue-500/10 text-blue-400 flex items-center justify-center text-xl">
-                    <i class="fa-solid fa-building"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400 font-medium">Companies Scraped</p>
-                    <p id="statTotalScraped" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;">
+          <!-- Schedule Time -->
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+              <label style="font-size:12px;font-weight:500;color:#0C0C0C;margin:0;">
+                <i class="ti ti-alarm" style="color:#378ADD;"></i> Daily Schedule Run Time
+              </label>
+              <span id="time12hPreview" style="font-size:11px;font-weight:600;color:#185FA5;background:#E6F1FB;padding:2px 8px;border-radius:4px;">09:00 AM</span>
             </div>
+            <input type="time" id="settingScheduleTime" value="09:00" oninput="updateTime12hPreview()" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;font-family:inherit;">
+            <div style="font-size:11px;color:#6B6B66;margin-top:4px;">
+              Next Scheduled Execution: <strong id="settingNextRunText" style="color:#0C0C0C;">Everyday at 09:00 AM</strong>
+            </div>
+          </div>
 
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
-                <div
-                    class="w-12 h-12 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-xl">
-                    <i class="fa-solid fa-envelope"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400 font-medium">Valid Emails Found</p>
-                    <p id="statValidEmails" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
+          <!-- Quick Cron Presets -->
+          <div>
+            <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">
+              <i class="ti ti-bolt" style="color:#378ADD;"></i> Quick Schedule Presets
+            </label>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <button onclick="setSchedulePreset('09:00')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:11px;color:#6B6B66;cursor:pointer;">⏰ 09:00 AM Daily</button>
+              <button onclick="setSchedulePreset('12:00')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:11px;color:#6B6B66;cursor:pointer;">⏰ 12:00 PM Daily</button>
+              <button onclick="setSchedulePreset('00:25')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:11px;color:#6B6B66;cursor:pointer;">🌙 12:25 AM (Night)</button>
+              <button onclick="setSchedulePreset('12:25')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:11px;color:#6B6B66;cursor:pointer;">☀️ 12:25 PM (Noon)</button>
+              <button onclick="setSchedulePreset('18:00')" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:11px;color:#6B6B66;cursor:pointer;">⏰ 06:00 PM Daily</button>
             </div>
+          </div>
 
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
-                <div
-                    class="w-12 h-12 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center text-xl">
-                    <i class="fa-solid fa-phone"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400 font-medium">Phone Numbers</p>
-                    <p id="statValidPhones" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
-            </div>
+          <!-- Target Query for Scheduled Run -->
+          <div style="grid-column: span 2;">
+            <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">
+              <i class="ti ti-target" style="color:#378ADD;"></i> Daily Automated Target Requirement Prompt
+            </label>
+            <input type="text" id="settingScheduleQuery" value="real estate agents in Gurgaon without website" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;font-family:inherit;">
+            <div style="font-size:11px;color:#6B6B66;margin-top:4px;">The AI scraper will interpret this requirement prompt and extract genuine leads during every daily automated run cycle.</div>
+          </div>
 
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-4">
-                <div
-                    class="w-12 h-12 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center text-xl">
-                    <i class="fa-solid fa-location-dot"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400 font-medium">Verified Addresses</p>
-                    <p id="statValidAddresses" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
+          <!-- Target Lead Goal & Auto Email Toggle -->
+          <div>
+            <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">
+              <i class="ti ti-numbers" style="color:#378ADD;"></i> Daily Target Genuine Leads Goal
+            </label>
+            <input type="number" id="settingDailyTarget" value="100" min="10" max="500" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;font-family:inherit;">
+          </div>
+
+          <div>
+            <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">
+              <i class="ti ti-send" style="color:#378ADD;"></i> Automated Email Outreach Action
+            </label>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+              <input type="checkbox" id="settingAutoEmailSend" checked style="width:16px;height:16px;cursor:pointer;accent-color:#378ADD;">
+              <span style="font-size:13px;color:#0C0C0C;">Automatically send outreach emails to new leads after daily run</span>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Email & Outreach Configuration -->
+      <div style="background:#fff;border:0.5px solid #E5E5E0;border-radius:12px;padding:1.25rem;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;padding-bottom:0.75rem;border-bottom:0.5px solid #F0F0EC;">
+          <div style="width:32px;height:32px;border-radius:8px;background:#E6F1FB;display:flex;align-items:center;justify-content:center;">
+            <i class="ti ti-mail-cog" style="color:#185FA5;font-size:18px;"></i>
+          </div>
+          <div>
+            <h3 style="font-size:14px;font-weight:600;color:#0C0C0C;margin:0;">Email Outreach Agent & GMail SMTP Config</h3>
+            <p style="font-size:12px;color:#6B6B66;margin:2px 0 0;">24/7 GMail IMAP/SMTP Dispatcher & Send Rate Settings</p>
+          </div>
         </div>
 
-        <!-- Live Terminal Log Stream (Collapsible) -->
-        <div class="glass-panel rounded-xl p-4 space-y-2">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-mono text-slate-400 uppercase tracking-wider flex items-center space-x-2">
-                    <i class="fa-solid fa-terminal text-blue-400"></i>
-                    <span>Live Output Activity Stream</span>
-                </span>
-                <span id="logStatusText" class="text-xs font-mono text-slate-500">Ready to initiate search...</span>
-            </div>
-            <div id="terminalLog"
-                class="h-24 overflow-y-auto bg-slate-950/80 rounded-lg p-3 font-mono text-xs text-slate-300 space-y-1 border border-slate-800">
-                <div class="text-slate-500">[System] Select country and city above to start real-time lead extraction.
-                </div>
-            </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;">
+          <div>
+            <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">Sender Email Account</label>
+            <input type="text" id="settingSenderEmail" value="test004488@gmail.com" readonly style="width:100%;border:0.5px solid #E5E5E0;background:#FAFAF8;border-radius:8px;padding:8px 12px;font-size:13px;color:#6B6B66;">
+          </div>
+          <div>
+            <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">Inter-Email Dispatch Interval</label>
+            <select id="settingEmailDelay" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;">
+              <option value="60">1 Minute Delay (Fast)</option>
+              <option value="300" selected>5 Minutes Delay (Recommended for Deliverability)</option>
+              <option value="600">10 Minutes Delay (High Deliverability)</option>
+            </select>
+          </div>
         </div>
+      </div>
 
-        <!-- Real-Time Live Lead Table -->
-        <div class="glass-panel rounded-2xl overflow-hidden shadow-2xl border border-slate-800">
-            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-                <h2 class="text-sm font-semibold text-white flex items-center space-x-2">
-                    <i class="fa-solid fa-table-list text-blue-400"></i>
-                    <span>Live Lead Results</span>
-                </h2>
-                <div class="flex items-center space-x-3">
-                    <input type="text" id="tableSearch" onkeyup="filterTable()" placeholder="Search results..."
-                        class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500">
-                </div>
-            </div>
-
-            <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs text-slate-300">
-                    <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono border-b border-slate-800">
-                        <tr>
-                            <th class="px-4 py-3">#</th>
-                            <th class="px-4 py-3">Company Name</th>
-                            <th class="px-4 py-3">Contact Person</th>
-                            <th class="px-4 py-3">Email</th>
-                            <th class="px-4 py-3">Phone</th>
-                            <th class="px-4 py-3">Address</th>
-                            <th class="px-4 py-3">Website</th>
-                        </tr>
-                    </thead>
-                    <tbody id="leadTableBody" class="divide-y divide-slate-800/60">
-                        <tr id="emptyRow">
-                            <td colspan="7" class="text-center py-12 text-slate-500">
-                                <i class="fa-solid fa-ghost text-3xl mb-2 block"></i>
-                                No leads scraped yet. Click <strong>Start Real-Time Scrape</strong> to fetch real
-                                software companies.
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+      <!-- Card 3: Cloudflare D1 & Database Persistence Status -->
+      <div style="background:#fff;border:0.5px solid #E5E5E0;border-radius:12px;padding:1.25rem;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:0.75rem;padding-bottom:0.5rem;border-bottom:0.5px solid #F0F0EC;">
+          <div style="width:32px;height:32px;border-radius:8px;background:#EAF3DE;display:flex;align-items:center;justify-content:center;">
+            <i class="ti ti-database-check" style="color:#27500A;font-size:18px;"></i>
+          </div>
+          <div>
+            <h3 style="font-size:14px;font-weight:600;color:#0C0C0C;margin:0;">Cloudflare D1 & Export Persistence</h3>
+            <p style="font-size:12px;color:#6B6B66;margin:2px 0 0;">Automatic sync status to Cloudflare D1 Database</p>
+          </div>
         </div>
-
-        <!-- ═══════════════════════════════════════════════════════════ -->
-        <!-- AUTONOMOUS DAILY SCRAPER ENGINE PANEL -->
-        <!-- ═══════════════════════════════════════════════════════════ -->
-        <div class="mt-8 mb-2">
-            <h2 class="text-lg font-bold text-white flex items-center space-x-2 mb-4">
-                <div
-                    class="w-8 h-8 rounded-lg bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-500/20">
-                    <i class="fa-solid fa-robot text-white text-sm"></i>
-                </div>
-                <span>24/7 Autonomous Daily Lead Scraper Engine</span>
-                <span id="autoScraperBadge"
-                    class="ml-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    ● ACTIVE (24/7 AUTO)
-                </span>
-            </h2>
-
-            <div class="glass-panel rounded-2xl p-6 shadow-2xl border border-slate-800 relative overflow-hidden">
-                <div class="grid grid-cols-1 md:grid-cols-4 gap-6 items-center">
-
-                    <!-- Daily Goal & Progress Bar -->
-                    <div class="md:col-span-2 space-y-2">
-                        <div class="flex items-center justify-between text-xs">
-                            <span class="text-slate-400 font-medium flex items-center space-x-1.5">
-                                <i class="fa-solid fa-bullseye text-purple-400"></i>
-                                <span>Today's Genuine Leads Progress</span>
-                            </span>
-                            <span id="autoScrapeProgressText" class="font-mono text-purple-300 font-bold">0 / 100
-                                Leads</span>
-                        </div>
-                        <div class="w-full bg-slate-900 rounded-full h-3 p-0.5 border border-slate-800">
-                            <div id="autoScrapeProgressBar"
-                                class="bg-gradient-to-r from-purple-600 to-indigo-500 h-2 rounded-full transition-all duration-500"
-                                style="width: 0%"></div>
-                        </div>
-                        <p id="autoScrapeLog" class="text-xs font-mono text-slate-400 truncate">Status: Ready. Next run
-                            scheduled.</p>
-                    </div>
-
-                    <!-- Target City Info -->
-                    <div class="space-y-1 bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
-                        <span class="text-xs text-slate-500 font-medium block">Current Target Location</span>
-                        <div class="flex items-center space-x-2 text-sm text-white font-semibold">
-                            <i class="fa-solid fa-earth-americas text-indigo-400"></i>
-                            <span id="autoScrapeCurrentCity">New York, USA</span>
-                        </div>
-                        <span class="text-[11px] text-slate-400 block" id="autoScrapeNextRun">Next Run: Scheduled</span>
-                    </div>
-
-                    <!-- Action Buttons -->
-                    <div class="flex flex-col space-y-2">
-                        <button onclick="triggerAutoScrapeNow()" id="btnTriggerAutoNow"
-                            class="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold py-2 px-4 rounded-xl text-xs transition shadow-lg shadow-purple-600/20 flex items-center justify-center space-x-2">
-                            <i class="fa-solid fa-play"></i>
-                            <span>Scrape 100 Leads Now</span>
-                        </button>
-                        <button onclick="toggleAutoScraper()" id="btnToggleAutoScraper"
-                            class="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium py-1.5 px-3 rounded-xl text-xs transition border border-slate-700 flex items-center justify-center space-x-2">
-                            <i class="fa-solid fa-power-off"></i>
-                            <span id="toggleAutoText">Pause Auto Scraper</span>
-                        </button>
-                    </div>
-
-                </div>
-            </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px;color:#6B6B66;">
+          <span>Cloudflare D1 Remote Database: <strong style="color:#3B6D11;">Connected (leads_table)</strong></span>
+          <span>Lead Deduplication & Website Verification: <strong style="color:#185FA5;">Active (100% Genuine Leads)</strong></span>
         </div>
+      </div>
 
-        <!-- ═══════════════════════════════════════════════════════════ -->
-        <!-- EMAIL AUTOMATION PANEL -->
-        <!-- ═══════════════════════════════════════════════════════════ -->
+    </div>
 
-        <div class="mt-8 mb-2">
-            <h2 class="text-lg font-bold text-white flex items-center space-x-2 mb-4">
-                <div
-                    class="w-8 h-8 rounded-lg bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                    <i class="fa-solid fa-paper-plane text-white text-sm"></i>
-                </div>
-                <span>Email Automation Agent</span>
-                <span
-                    class="text-xs bg-emerald-500/20 text-emerald-400 font-mono px-2 py-0.5 rounded border border-emerald-500/30">24/7</span>
-            </h2>
-        </div>
+  </div>
+</div>
 
-        <!-- Email Agent Status Cards -->
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
-                <div
-                    class="w-10 h-10 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-lg">
-                    <i class="fa-solid fa-satellite-dish"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400">Agent Status</p>
-                    <p id="emailAgentStatus" class="text-sm font-bold text-emerald-400 font-mono">LOADING...</p>
-                </div>
-            </div>
+<!-- Toast Container -->
+<div id="toastContainer" class="toast-container"></div>
 
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-lg bg-blue-500/10 text-blue-400 flex items-center justify-center text-lg">
-                    <i class="fa-solid fa-envelope-circle-check"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400">Emails Sent</p>
-                    <p id="emailSentCount" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
-            </div>
+<script>
+    let eventSource = null;
+    let scrapedCount = 0;
+    let validEmails = 0;
+    let validPhones = 0;
+    let noWebsiteCount = 0;
+    let emailAgentPaused = false;
 
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-lg bg-teal-500/10 text-teal-400 flex items-center justify-center text-lg">
-                    <i class="fa-solid fa-reply"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400">Replies</p>
-                    <p id="emailReplyCount" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
-            </div>
+    function setPrompt(chipText) {
+        const clean = chipText.replace(/^💡\s*/, '').trim();
+        document.getElementById("aiPromptInput").value = clean;
+    }
 
-            <div class="glass-panel rounded-xl p-4 flex items-center space-x-3">
-                <div
-                    class="w-10 h-10 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center text-lg">
-                    <i class="fa-solid fa-hourglass-half"></i>
-                </div>
-                <div>
-                    <p class="text-xs text-slate-400">In Queue</p>
-                    <p id="emailQueueCount" class="text-2xl font-bold text-white font-mono">0</p>
-                </div>
-            </div>
+    function switchTab(tabName) {
+        document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+        const navEl = document.getElementById(`nav-${tabName}`);
+        if (navEl) navEl.classList.add('active');
 
-            <div class="glass-panel rounded-xl p-4 flex items-center justify-center">
-                <button id="btnEmailToggle" onclick="toggleEmailAgent()"
-                    class="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold py-2 px-4 rounded-xl text-sm transition shadow-lg shadow-emerald-600/20 flex items-center justify-center space-x-2">
-                    <i class="fa-solid fa-pause" id="emailToggleIcon"></i>
-                    <span id="emailToggleText">Pause Agent</span>
-                </button>
-            </div>
-        </div>
+        const viewDashboard = document.getElementById('view-dashboard');
+        const viewSettings = document.getElementById('view-settings');
 
-        <!-- Email Campaign Table -->
-        <div class="glass-panel rounded-2xl overflow-hidden shadow-2xl border border-slate-800">
-            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-                <h2 class="text-sm font-semibold text-white flex items-center space-x-2">
-                    <i class="fa-solid fa-paper-plane text-emerald-400"></i>
-                    <span>Email Campaign History</span>
-                </h2>
-                <button onclick="refreshCampaigns()"
-                    class="text-xs text-slate-400 hover:text-white transition flex items-center space-x-1">
-                    <i class="fa-solid fa-arrows-rotate"></i>
-                    <span>Refresh</span>
-                </button>
-            </div>
+        const secDiscoverHeader = document.getElementById('section-discover-header');
+        const secDiscoverPrompt = document.getElementById('section-discover-prompt');
+        const secMetrics = document.getElementById('section-metrics');
+        const secTerminal = document.getElementById('section-terminal');
+        const secLeads = document.getElementById('section-leads');
+        const secBottomGrid = document.getElementById('section-bottom-grid');
+        const secAutoScraper = document.getElementById('section-autoscraper');
+        const secEmailAgent = document.getElementById('section-emailagent');
+        const campaignPanel = document.getElementById('campaignHistoryPanel');
 
-            <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs text-slate-300">
-                    <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono border-b border-slate-800">
-                        <tr>
-                            <th class="px-4 py-3">#</th>
-                            <th class="px-4 py-3">Company</th>
-                            <th class="px-4 py-3">Email</th>
-                            <th class="px-4 py-3">Subject</th>
-                            <th class="px-4 py-3">Sent At</th>
-                            <th class="px-4 py-3">Status</th>
-                            <th class="px-4 py-3">Reply Preview</th>
-                        </tr>
-                    </thead>
-                    <tbody id="campaignTableBody" class="divide-y divide-slate-800/60">
-                        <tr id="emptyCampaignRow">
-                            <td colspan="7" class="text-center py-10 text-slate-500">
-                                <i class="fa-solid fa-envelope text-2xl mb-2 block opacity-40"></i>
-                                No emails sent yet. The agent will start automatically when leads with emails are
-                                available.
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
+        const pageTitle = document.getElementById('pageTitle');
+        const pageSubTitle = document.getElementById('pageSubTitle');
 
-    </main>
+        if (tabName === 'settings') {
+            if (viewDashboard) viewDashboard.style.display = 'none';
+            if (viewSettings) {
+                viewSettings.style.display = 'flex';
+                loadSchedulerSettingsUI();
+            }
+        } else {
+            if (viewSettings) viewSettings.style.display = 'none';
+            if (viewDashboard) viewDashboard.style.display = 'flex';
 
-    <!-- Toast Notification Container -->
-    <div id="toastContainer" class="toast-container"></div>
-
-    <!-- App JavaScript Logic -->
-    <script>
-        const CITY_PRESETS = {
-            "USA": ["New York", "San Francisco", "Austin", "Chicago", "Seattle", "Los Angeles", "Boston", "Miami"],
-            "Israel": ["Tel Aviv", "Herzliya", "Haifa", "Jerusalem", "Petah Tikva", "Ramat Gan"],
-            "India": ["Bangalore", "Hyderabad", "Delhi", "Pune", "Mumbai", "Gurgaon", "Noida", "Chennai", "Ahmedabad"],
-            "United Kingdom": ["London", "Manchester", "Cambridge", "Edinburgh", "Bristol"],
-            "Canada": ["Toronto", "Vancouver", "Montreal", "Ottawa", "Calgary"],
-            "Australia": ["Sydney", "Melbourne", "Brisbane", "Perth"],
-            "Germany": ["Berlin", "Munich", "Hamburg", "Frankfurt"]
-        };
-
-        let eventSource = null;
-        let scrapedCount = 0;
-        let validEmails = 0;
-        let validPhones = 0;
-        let validAddresses = 0;
-
-        function onCountryChange() {
-            const country = document.getElementById("countrySelect").value;
-            const cities = CITY_PRESETS[country] || [];
-            const datalist = document.getElementById("cityList");
-            datalist.innerHTML = "";
-            cities.forEach(c => {
-                const opt = document.createElement("option");
-                opt.value = c;
-                datalist.appendChild(opt);
-            });
-            if (cities.length > 0) {
-                document.getElementById("cityInput").value = cities[0];
+            if (tabName === 'discover') {
+                if (pageTitle) pageTitle.innerText = "Discover leads";
+                if (pageSubTitle) pageSubTitle.innerText = "Real-time software and website development company intelligence";
+                if (secDiscoverHeader) secDiscoverHeader.style.display = 'flex';
+                if (secDiscoverPrompt) secDiscoverPrompt.style.display = 'block';
+                if (secMetrics) secMetrics.style.display = 'grid';
+                if (secTerminal) secTerminal.style.display = 'block';
+                if (secLeads) secLeads.style.display = 'block';
+                if (secBottomGrid) {
+                    secBottomGrid.style.display = 'grid';
+                    secBottomGrid.style.gridTemplateColumns = '1fr 1fr';
+                }
+                if (secAutoScraper) secAutoScraper.style.display = 'flex';
+                if (secEmailAgent) secEmailAgent.style.display = 'flex';
+                if (campaignPanel) campaignPanel.style.display = 'none';
+                
+                const inp = document.getElementById('aiPromptInput');
+                if (inp) inp.focus();
+            } else if (tabName === 'leads') {
+                if (pageTitle) pageTitle.innerText = "Leads Database & Export Manager";
+                if (pageSubTitle) pageSubTitle.innerText = "All genuine extracted leads with verified contact details and website status";
+                if (secDiscoverHeader) secDiscoverHeader.style.display = 'flex';
+                if (secDiscoverPrompt) secDiscoverPrompt.style.display = 'none';
+                if (secMetrics) secMetrics.style.display = 'grid';
+                if (secTerminal) secTerminal.style.display = 'none';
+                if (secLeads) secLeads.style.display = 'block';
+                if (secBottomGrid) secBottomGrid.style.display = 'none';
+                if (campaignPanel) campaignPanel.style.display = 'none';
+                fetchAllLeads();
+            } else if (tabName === 'autoscraper') {
+                if (pageTitle) pageTitle.innerText = "24/7 Autonomous Scraper Engine";
+                if (pageSubTitle) pageSubTitle.innerText = "Automated daily rotational lead collection and Playwright crawler logs";
+                if (secDiscoverHeader) secDiscoverHeader.style.display = 'flex';
+                if (secDiscoverPrompt) secDiscoverPrompt.style.display = 'none';
+                if (secMetrics) secMetrics.style.display = 'none';
+                if (secTerminal) secTerminal.style.display = 'block';
+                if (secLeads) secLeads.style.display = 'none';
+                if (secBottomGrid) {
+                    secBottomGrid.style.display = 'grid';
+                    secBottomGrid.style.gridTemplateColumns = '1fr';
+                }
+                if (secAutoScraper) secAutoScraper.style.display = 'flex';
+                if (secEmailAgent) secEmailAgent.style.display = 'none';
+                if (campaignPanel) campaignPanel.style.display = 'none';
+                refreshAutoScraperStatus();
+            } else if (tabName === 'emailagent') {
+                if (pageTitle) pageTitle.innerText = "Email Outreach & Campaign Agent";
+                if (pageSubTitle) pageSubTitle.innerText = "GMail 24/7 automated outreach dispatch and client reply monitor";
+                if (secDiscoverHeader) secDiscoverHeader.style.display = 'flex';
+                if (secDiscoverPrompt) secDiscoverPrompt.style.display = 'none';
+                if (secMetrics) secMetrics.style.display = 'none';
+                if (secTerminal) secTerminal.style.display = 'none';
+                if (secLeads) secLeads.style.display = 'none';
+                if (secBottomGrid) {
+                    secBottomGrid.style.display = 'grid';
+                    secBottomGrid.style.gridTemplateColumns = '1fr';
+                }
+                if (secAutoScraper) secAutoScraper.style.display = 'none';
+                if (secEmailAgent) secEmailAgent.style.display = 'flex';
+                if (campaignPanel) campaignPanel.style.display = 'block';
+                refreshCampaigns();
             }
         }
-        onCountryChange();
+    }
 
-        function startScraping() {
-            const country = document.getElementById("countrySelect").value;
-            const city = document.getElementById("cityInput").value.trim();
-            const industry = document.getElementById("industrySelect").value;
+    async function fetchAllLeads() {
+        try {
+            const resp = await fetch('/api/leads');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const leads = data.leads || [];
 
-            if (!city) {
-                alert("Please enter or select a city!");
+            let emailCnt = 0;
+            let phoneCnt = 0;
+            let noWebCnt = 0;
+
+            const tbody = document.getElementById('leadTableBody');
+            if (!tbody) return;
+
+            if (leads.length === 0) {
+                tbody.innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">No leads scraped yet. Click <strong>Discover leads</strong> to extract business leads.</td></tr>`;
+                document.getElementById('statTotalScraped').innerText = 0;
+                document.getElementById('statValidEmails').innerText = 0;
+                document.getElementById('statValidPhones').innerText = 0;
+                document.getElementById('statNoWebsite').innerText = 0;
                 return;
             }
 
-            // Update UI State
-            document.getElementById("btnStartScrape").disabled = true;
-            document.getElementById("btnStopScrape").disabled = false;
-            document.getElementById("statusBadge").classList.remove("hidden");
-            document.getElementById("statusBadge").classList.add("flex");
-            document.getElementById("statusText").innerText = "SCRAPING LIVE (0/100)";
+            let html = '';
+            leads.forEach(lead => {
+                if (lead.email) emailCnt++;
+                if (lead.phone) phoneCnt++;
+                const isNoWeb = !lead.website || !lead.website.startsWith('http') || lead.website_status !== 'Official Website';
+                if (isNoWeb) noWebCnt++;
 
-            // Reset Counters
-            scrapedCount = 0;
-            validEmails = 0;
-            validPhones = 0;
-            validAddresses = 0;
-            updateStats();
+                const badgeBg = isNoWeb ? '#FCEBEB' : '#EAF3DE';
+                const badgeColor = isNoWeb ? '#A32D2D' : '#27500A';
+                const badgeText = isNoWeb ? 'No Official Website' : 'Official Website';
 
-            // Clear empty table row
-            const emptyRow = document.getElementById("emptyRow");
-            if (emptyRow) emptyRow.remove();
-
-            logMessage(`[System] Initializing search for 100 verified leads in ${city}, ${country}...`);
-
-            if (eventSource) eventSource.close();
-
-            const streamUrl = `/api/scrape/stream?city=${encodeURIComponent(city)}&country=${encodeURIComponent(country)}&industry=${encodeURIComponent(industry)}&target_count=100`;
-            eventSource = new EventSource(streamUrl);
-
-            eventSource.onmessage = function (event) {
-                try {
-                    const payload = JSON.parse(event.data);
-                    if (payload.type === "log") {
-                        logMessage(`[Status] ${payload.message}`);
-                    } else if (payload.type === "lead") {
-                        appendLeadRow(payload.data);
-                        if (payload.valid_count) {
-                            document.getElementById("statusText").innerText = `SCRAPING LIVE (${payload.valid_count}/100)`;
-                        }
-                    } else if (payload.type === "done") {
-                        logMessage(`[Success] ${payload.message}`);
-                        stopScraping();
-                    } else if (payload.type === "error") {
-                        logMessage(`[Error] ${payload.message}`);
-                        stopScraping();
-                    }
-                } catch (e) {
-                    console.error("SSE parse error", e);
-                }
-            };
-
-            eventSource.onerror = function () {
-                logMessage("[System] Connection closed or finished.");
-                stopScraping();
-            };
-        }
-
-        function stopScraping() {
-            if (eventSource) {
-                eventSource.close();
-                eventSource = null;
-            }
-            document.getElementById("btnStartScrape").disabled = false;
-            document.getElementById("btnStopScrape").disabled = true;
-            document.getElementById("statusText").innerText = "IDLE";
-            logMessage("[System] Scraping session ended.");
-        }
-
-        function appendLeadRow(data) {
-            scrapedCount++;
-            if (data.email) validEmails++;
-            if (data.phone) validPhones++;
-            if (data.address) validAddresses++;
-            updateStats();
-
-            const tbody = document.getElementById("leadTableBody");
-            const tr = document.createElement("tr");
-            tr.className = "hover:bg-slate-800/50 transition duration-150 border-b border-slate-800/40";
-
-            let webHtml = '-';
-            if (data.website && data.website.startsWith('http')) {
-                webHtml = `<a href="${data.website}" target="_blank" class="text-indigo-400 hover:underline flex items-center space-x-1"><i class="fa-solid fa-arrow-up-right-from-square text-xs"></i><span>Visit</span></a>`;
-            } else {
-                webHtml = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30 inline-flex items-center space-x-1"><i class="fa-solid fa-fire text-amber-400"></i><span>No Website (Web Dev Prospect)</span></span>`;
-            }
-
-            tr.innerHTML = `
-                <td class="px-4 py-3 font-mono text-slate-500">${scrapedCount}</td>
-                <td class="px-4 py-3 font-medium text-white">${escapeHtml(data.company_name || 'N/A')}</td>
-                <td class="px-4 py-3 text-slate-300">${escapeHtml(data.contact_name || '-')}</td>
-                <td class="px-4 py-3 font-mono text-blue-400">${data.email ? `<a href="mailto:${data.email}">${data.email}</a>` : '<span class="text-slate-600">-</span>'}</td>
-                <td class="px-4 py-3 font-mono text-emerald-400">${escapeHtml(data.phone || '-')}</td>
-                <td class="px-4 py-3 text-slate-400 max-w-xs truncate" title="${escapeHtml(data.address || '')}">${escapeHtml(data.address || '-')}</td>
-                <td class="px-4 py-3 font-mono">${webHtml}</td>
-            `;
-
-            tbody.insertBefore(tr, tbody.firstChild);
-        }
-
-
-        function updateStats() {
-            document.getElementById("statTotalScraped").innerText = scrapedCount;
-            document.getElementById("statValidEmails").innerText = validEmails;
-            document.getElementById("statValidPhones").innerText = validPhones;
-            document.getElementById("statValidAddresses").innerText = validAddresses;
-        }
-
-        function logMessage(msg) {
-            const terminal = document.getElementById("terminalLog");
-            const div = document.createElement("div");
-            div.innerText = msg;
-            terminal.appendChild(div);
-            terminal.scrollTop = terminal.scrollHeight;
-            document.getElementById("logStatusText").innerText = msg;
-        }
-
-        function filterTable() {
-            const q = document.getElementById("tableSearch").value.toLowerCase();
-            const rows = document.querySelectorAll("#leadTableBody tr");
-            rows.forEach(r => {
-                const text = r.innerText.toLowerCase();
-                r.style.display = text.includes(q) ? "" : "none";
+                html += `
+                  <tr style="border-bottom:0.5px solid #E5E5E0;">
+                    <td style="padding:10px 16px;font-weight:600;color:#0C0C0C;">
+                      ${escapeHtml(lead.company_name) || 'Business Contact'}
+                      <div style="font-size:11px;color:#6B6B66;font-weight:400;">${escapeHtml(lead.contact_name) || ''}</div>
+                    </td>
+                    <td style="padding:10px;color:#378ADD;">${escapeHtml(lead.email) || '<span style="color:#A0A09C;">N/A</span>'}</td>
+                    <td style="padding:10px;color:#0C0C0C;">${escapeHtml(lead.phone) || '<span style="color:#A0A09C;">N/A</span>'}</td>
+                    <td style="padding:10px;color:#6B6B66;">${escapeHtml(lead.address) || ''}</td>
+                    <td style="padding:10px 16px;">
+                      <span style="background:${badgeBg};color:${badgeColor};padding:3px 8px;border-radius:4px;font-size:11px;font-weight:500;">
+                        ${badgeText}
+                      </span>
+                    </td>
+                  </tr>
+                `;
             });
+
+            tbody.innerHTML = html;
+            document.getElementById('statTotalScraped').innerText = leads.length;
+            document.getElementById('statValidEmails').innerText = emailCnt;
+            document.getElementById('statValidPhones').innerText = phoneCnt;
+            document.getElementById('statNoWebsite').innerText = noWebCnt;
+        } catch (e) {
+            console.error("Error fetching leads:", e);
+        }
+    }
+
+    function downloadExport(type) {
+        if (type === 'xlsx') {
+            window.location.href = '/api/download/xlsx';
+        } else {
+            window.location.href = '/api/download/csv';
+        }
+    }
+
+    function startScraping() {
+        const promptInput = document.getElementById("aiPromptInput");
+        const promptText = (promptInput ? promptInput.value : "").trim();
+
+        if (!promptText) {
+            alert("Please enter your requirement prompt or select a quick prompt!");
+            return;
         }
 
-        function clearData() {
-            if (!confirm("Are you sure you want to clear all previous scraped data?")) return;
-            fetch('/api/clear')
-                .then(res => res.json())
-                .then(d => {
-                    scrapedCount = 0; validEmails = 0; validPhones = 0; validAddresses = 0;
-                    updateStats();
-                    document.getElementById("leadTableBody").innerHTML = `
-                        <tr id="emptyRow">
-                            <td colspan="8" class="text-center py-12 text-slate-500">
-                                <i class="fa-solid fa-ghost text-3xl mb-2 block"></i>
-                                No leads scraped yet. Click <strong>Start Real-Time Scrape</strong> to fetch real software companies.
-                            </td>
-                        </tr>`;
-                    logMessage("[System] All previous scraped data cleared.");
-                })
-                .catch(err => alert("Error clearing data: " + err));
-        }
+        // Update UI State
+        document.getElementById("btnStartScrape").disabled = true;
+        document.getElementById("btnStartScrape").style.opacity = '0.6';
+        document.getElementById("btnStopScrape").style.display = 'inline-block';
+        document.getElementById("btnStopScrape").disabled = false;
+        
+        const badge = document.getElementById("statusBadge");
+        badge.style.background = "#E6F1FB";
+        badge.style.color = "#185FA5";
+        document.getElementById("statusText").innerText = "Scraping live (0/100)";
 
-        function escapeHtml(str) {
-            return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-        }
+        // Reset Counters
+        scrapedCount = 0;
+        validEmails = 0;
+        validPhones = 0;
+        noWebsiteCount = 0;
+        updateStats();
 
-        // ═══════════════════════════════════════════════════════════
-        // EMAIL AUTOMATION AGENT — Dashboard Logic
-        // ═══════════════════════════════════════════════════════════
+        // Clear empty table row
+        const emptyRow = document.getElementById("emptyRow");
+        if (emptyRow) emptyRow.remove();
 
-        let emailAgentPaused = false;
+        logMessage(`[System] Initializing AI Lead Discovery for requirement: "${promptText}"...`);
 
-        function refreshEmailStatus() {
-            fetch('/api/email/status')
-                .then(r => r.json())
-                .then(data => {
-                    const statusEl = document.getElementById('emailAgentStatus');
-                    if (data.paused) {
-                        statusEl.innerText = 'PAUSED';
-                        statusEl.className = 'text-sm font-bold text-amber-400 font-mono';
-                        emailAgentPaused = true;
-                    } else if (data.sender_running) {
-                        statusEl.innerText = 'RUNNING';
-                        statusEl.className = 'text-sm font-bold text-emerald-400 font-mono';
-                        emailAgentPaused = false;
-                    } else if (!data.smtp_configured) {
-                        statusEl.innerText = 'NO SMTP';
-                        statusEl.className = 'text-sm font-bold text-rose-400 font-mono';
-                    } else {
-                        statusEl.innerText = 'IDLE';
-                        statusEl.className = 'text-sm font-bold text-slate-400 font-mono';
+        if (eventSource) eventSource.close();
+
+        const streamUrl = `/api/scrape/stream?prompt=${encodeURIComponent(promptText)}&target_count=100`;
+        eventSource = new EventSource(streamUrl);
+
+        eventSource.onmessage = function (event) {
+            try {
+                const payload = JSON.parse(event.data);
+                if (payload.type === "log") {
+                    logMessage(`[Status] ${payload.message}`);
+                } else if (payload.type === "lead") {
+                    appendLeadRow(payload.data);
+                    if (payload.valid_count) {
+                        document.getElementById("statusText").innerText = `Scraping live (${payload.valid_count}/100)`;
                     }
+                } else if (payload.type === "done") {
+                    logMessage(`[Success] ${payload.message}`);
+                    stopScraping();
+                } else if (payload.type === "error") {
+                    logMessage(`[Error] ${payload.message}`);
+                    stopScraping();
+                }
+            } catch (e) {
+                console.error("SSE parse error", e);
+            }
+        };
 
-                    document.getElementById('emailSentCount').innerText = data.total_sent || 0;
-                    document.getElementById('emailReplyCount').innerText = data.total_replies || 0;
-                    document.getElementById('emailQueueCount').innerText = data.queue_size || 0;
+        eventSource.onerror = function () {
+            logMessage("[System] Connection closed or finished.");
+            stopScraping();
+        };
+    }
 
-                    // Update toggle button
-                    const icon = document.getElementById('emailToggleIcon');
-                    const text = document.getElementById('emailToggleText');
-                    if (data.paused) {
-                        icon.className = 'fa-solid fa-play';
-                        text.innerText = 'Resume Agent';
-                        document.getElementById('btnEmailToggle').className = 'w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold py-2 px-4 rounded-xl text-sm transition shadow-lg shadow-blue-600/20 flex items-center justify-center space-x-2';
-                    } else {
-                        icon.className = 'fa-solid fa-pause';
-                        text.innerText = 'Pause Agent';
-                        document.getElementById('btnEmailToggle').className = 'w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold py-2 px-4 rounded-xl text-sm transition shadow-lg shadow-emerald-600/20 flex items-center justify-center space-x-2';
-                    }
-                })
-                .catch(() => {
-                    document.getElementById('emailAgentStatus').innerText = 'OFFLINE';
-                    document.getElementById('emailAgentStatus').className = 'text-sm font-bold text-rose-400 font-mono';
-                });
+    function stopScraping() {
+        fetch('/api/scrape/stop', { method: 'POST' }).catch(e => console.error('Stop scrape call failed:', e));
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+        document.getElementById("btnStartScrape").disabled = false;
+        document.getElementById("btnStartScrape").style.opacity = '1';
+        document.getElementById("btnStopScrape").style.display = 'none';
+        
+        const badge = document.getElementById("statusBadge");
+        if (badge) {
+            badge.style.background = "#EAF3DE";
+            badge.style.color = "#3B6D11";
+        }
+        const stText = document.getElementById("statusText");
+        if (stText) stText.innerText = "Idle";
+        logMessage("[System] Scraping session stopped by user.");
+        if (typeof refreshAutoScraperStatus === 'function') refreshAutoScraperStatus();
+    }
+
+    function appendLeadRow(data) {
+        scrapedCount++;
+        if (data.email) validEmails++;
+        if (data.phone) validPhones++;
+        
+        const isNoWeb = !data.website || !data.website.startsWith('http') || data.website_status !== 'Official Website';
+        if (isNoWeb) noWebsiteCount++;
+        updateStats();
+
+        const tbody = document.getElementById("leadTableBody");
+        const tr = document.createElement("tr");
+        tr.style.borderTop = "0.5px solid #E5E5E0";
+
+        let statusBadgeHtml = '';
+        if (data.website && data.website.startsWith('http') && data.website_status === 'Official Website') {
+            statusBadgeHtml = `<span style="color:#185FA5;background:#E6F1FB;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:500;display:inline-flex;align-items:center;gap:3px;"><a href="${escapeHtml(data.website)}" target="_blank" style="color:#185FA5;text-decoration:none;"><i class="ti ti-arrow-up-right" style="font-size:11px;"></i>Visit</a></span>`;
+        } else {
+            statusBadgeHtml = `<span style="color:#791F1F;background:#FCEBEB;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:500;">No website</span>`;
         }
 
-        function toggleEmailAgent() {
-            const endpoint = emailAgentPaused ? '/api/email/resume' : '/api/email/pause';
-            fetch(endpoint, { method: 'POST' })
-                .then(r => r.json())
-                .then(() => {
-                    emailAgentPaused = !emailAgentPaused;
+        tr.innerHTML = `
+            <td style="padding:10px 16px;color:#0C0C0C;font-weight:500;">${escapeHtml(data.company_name || 'N/A')}</td>
+            <td style="padding:10px;color:#185FA5;">${data.email ? `<a href="mailto:${escapeHtml(data.email)}" style="color:#185FA5;text-decoration:none;">${escapeHtml(data.email)}</a>` : '<span style="color:#6B6B66;">-</span>'}</td>
+            <td style="padding:10px;color:#0C0C0C;">${escapeHtml(data.phone || '-')}</td>
+            <td style="padding:10px;color:#6B6B66;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(data.address || '')}">${escapeHtml(data.address || '-')}</td>
+            <td style="padding:10px 16px;">${statusBadgeHtml}</td>
+        `;
+
+        tbody.insertBefore(tr, tbody.firstChild);
+    }
+
+    function updateStats() {
+        document.getElementById("statTotalScraped").innerText = scrapedCount;
+        document.getElementById("statValidEmails").innerText = validEmails;
+        document.getElementById("statValidPhones").innerText = validPhones;
+        document.getElementById("statNoWebsite").innerText = noWebsiteCount;
+    }
+
+    function logMessage(msg) {
+        const terminal = document.getElementById("terminalLog");
+        const div = document.createElement("div");
+        div.innerText = msg;
+        terminal.appendChild(div);
+        terminal.scrollTop = terminal.scrollHeight;
+        document.getElementById("logStatusText").innerText = msg;
+    }
+
+    function filterTable() {
+        const q = document.getElementById("tableSearch").value.toLowerCase();
+        const rows = document.querySelectorAll("#leadTableBody tr");
+        rows.forEach(r => {
+            if (r.id === "emptyRow") return;
+            const text = r.innerText.toLowerCase();
+            r.style.display = text.includes(q) ? "" : "none";
+        });
+    }
+
+    async function clearData() {
+        if (!confirm("Are you sure you want to clear all scraped lead files?")) return;
+        try {
+            const res = await fetch('/api/clear?confirm=true', { method: 'POST' });
+            const data = await res.json();
+            if (data.status === 'success') {
+                scrapedCount = 0;
+                validEmails = 0;
+                validPhones = 0;
+                noWebsiteCount = 0;
+                updateStats();
+                document.getElementById("leadTableBody").innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">Data cleared. Click <strong>Discover leads</strong> to start fresh.</td></tr>`;
+                logMessage("[System] All lead files cleared successfully.");
+            }
+        } catch (e) {
+            alert("Failed to clear data files.");
+        }
+    }
+
+    async function refreshAutoScraperStatus() {
+        try {
+            const res = await fetch('/api/auto-scrape/status');
+            if (!res.ok) return;
+            const data = await res.json();
+            
+            const badge = document.getElementById('autoScraperBadge');
+            const progressText = document.getElementById('autoScrapeProgressText');
+            const progressBar = document.getElementById('autoScrapeProgressBar');
+            const toggleBtnText = document.getElementById('toggleAutoText');
+            const triggerBtn = document.getElementById('btnTriggerAutoNow');
+
+            if (badge) {
+                if (data.enabled) {
+                    badge.style.background = "#EAF3DE";
+                    badge.style.color = "#3B6D11";
+                    badge.innerText = data.is_running ? 'Running' : 'Active';
+                    if (toggleBtnText) toggleBtnText.innerText = 'Pause Auto Scraper';
+                } else {
+                    badge.style.background = "#FCEBEB";
+                    badge.style.color = "#791F1F";
+                    badge.innerText = 'Paused';
+                    if (toggleBtnText) toggleBtnText.innerText = 'Enable Auto Scraper';
+                }
+            }
+
+            const cnt = data.today_collected || 0;
+            const target = data.target_goal || 100;
+            const pct = Math.min(100, Math.round((cnt / target) * 100));
+            
+            if (progressText) progressText.innerText = `${cnt} / ${target} leads · ${data.current_city || 'Global Rotation'}`;
+            if (progressBar) progressBar.style.width = `${pct}%`;
+            if (triggerBtn) triggerBtn.disabled = data.is_running;
+
+            if (data.is_running) {
+                const stBadge = document.getElementById('statusBadge');
+                const stText = document.getElementById('statusText');
+                if (stBadge) {
+                    stBadge.style.background = "#EAF3DE";
+                    stBadge.style.color = "#3B6D11";
+                }
+                if (stText) stText.innerText = `Scraping live (${cnt}/${target})`;
+                if (data.last_log) logMessage(`[AutoScraper] ${data.last_log}`);
+                fetchAllLeads();
+            }
+        } catch (e) {
+            console.error('Auto scraper status refresh error:', e);
+        }
+    }
+
+    async function toggleAutoScraper() {
+        try {
+            const res = await fetch('/api/auto-scrape/toggle', { method: 'POST' });
+            await res.json();
+            refreshAutoScraperStatus();
+        } catch (e) {
+            alert('Failed to toggle auto scraper state.');
+        }
+    }
+
+    async function triggerAutoScrapeNow() {
+        try {
+            const res = await fetch('/api/auto-scrape/trigger-now', { method: 'POST' });
+            const data = await res.json();
+            alert(data.message || 'Auto scrape job initiated.');
+            refreshAutoScraperStatus();
+        } catch (e) {
+            alert('Failed to trigger auto scrape job.');
+        }
+    }
+
+    async function refreshEmailStatus() {
+        try {
+            const res = await fetch('/api/email/status');
+            if (!res.ok) return;
+            const data = await res.json();
+            document.getElementById('emailSentCount').innerText = data.sent_count || 0;
+            document.getElementById('emailRepliesCount').innerText = data.replies_count || 0;
+            document.getElementById('emailQueueCount').innerText = data.queue_size || 0;
+
+            const badge = document.getElementById('emailAgentBadge');
+            const toggleText = document.getElementById('toggleEmailText');
+            emailAgentPaused = (data.status === 'paused');
+
+            if (emailAgentPaused) {
+                badge.style.background = "#FCEBEB";
+                badge.style.color = "#791F1F";
+                badge.innerText = 'Paused';
+                if (toggleText) toggleText.innerText = 'Resume Email Agent';
+            } else {
+                badge.style.background = "#EAF3DE";
+                badge.style.color = "#3B6D11";
+                badge.innerText = '24/7';
+                if (toggleText) toggleText.innerText = 'Pause Email Agent';
+            }
+        } catch (e) {}
+    }
+
+    async function toggleEmailPauseResume() {
+        const endpoint = emailAgentPaused ? '/api/email/resume' : '/api/email/pause';
+        try {
+            await fetch(endpoint, { method: 'POST' });
+            refreshEmailStatus();
+        } catch (e) {
+            alert('Failed to update email agent state.');
+        }
+    }
+
+    function toggleCampaignTable() {
+        const panel = document.getElementById('campaignHistoryPanel');
+        if (panel.style.display === 'none') {
+            panel.style.display = 'block';
+            refreshCampaigns();
+            panel.scrollIntoView({ behavior: 'smooth' });
+        } else {
+            panel.style.display = 'none';
+        }
+    }
+
+    async function refreshCampaigns() {
+        try {
+            const res = await fetch('/api/email/campaigns?limit=50');
+            if (!res.ok) return;
+            const data = await res.json();
+            const campaigns = data.campaigns || [];
+            const tbody = document.getElementById('campaignTableBody');
+            
+            if (campaigns.length === 0) {
+                tbody.innerHTML = `<tr id="emptyCampaignRow"><td colspan="5" style="text-align:center;padding:20px;color:#6B6B66;">No email campaigns dispatched yet.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = '';
+            campaigns.forEach(c => {
+                const tr = document.createElement('tr');
+                tr.style.borderTop = "0.5px solid #E5E5E0";
+                
+                let badgeStyle = "color:#185FA5;background:#E6F1FB;";
+                if (c.status === 'replied') badgeStyle = "color:#3B6D11;background:#EAF3DE;";
+                if (c.status === 'failed') badgeStyle = "color:#791F1F;background:#FCEBEB;";
+
+                tr.innerHTML = `
+                    <td style="padding:10px 16px;color:#0C0C0C;font-weight:500;">${escapeHtml(c.company_name || 'N/A')}</td>
+                    <td style="padding:10px;color:#185FA5;">${escapeHtml(c.lead_email || '')}</td>
+                    <td style="padding:10px;color:#6B6B66;">${escapeHtml(c.subject || '')}</td>
+                    <td style="padding:10px;color:#6B6B66;">${escapeHtml(c.sent_at || '-')}</td>
+                    <td style="padding:10px 16px;"><span style="${badgeStyle}padding:3px 8px;border-radius:6px;font-size:11px;font-weight:500;">${escapeHtml(c.status || 'sent')}</span></td>
+                `;
+                tbody.appendChild(tr);
+            });
+        } catch (e) {}
+    }
+
+    async function checkForReplies() {
+        try {
+            const res = await fetch('/api/email/replies/new');
+            if (!res.ok) return;
+            const replies = await res.json();
+            if (Array.isArray(replies)) {
+                replies.forEach(r => showToast(r));
+                if (replies.length > 0) {
                     refreshEmailStatus();
-                })
-                .catch(err => console.error('Toggle error:', err));
-        }
+                    refreshCampaigns();
+                }
+            }
+        } catch (e) {}
+    }
 
-        function refreshCampaigns() {
-            fetch('/api/email/campaigns?limit=50')
-                .then(r => r.json())
-                .then(data => {
-                    const tbody = document.getElementById('campaignTableBody');
-                    const campaigns = data.campaigns || [];
+    function showToast(reply) {
+        const container = document.getElementById('toastContainer');
+        const toast = document.createElement('div');
+        toast.className = 'toast';
+        const company = reply.company || reply.company_name || 'Unknown';
+        const from = reply.from || reply.lead_email || '';
+        const snippet = reply.snippet || reply.body_preview || '';
 
-                    if (!campaigns.length) return;
-
-                    const emptyRow = document.getElementById('emptyCampaignRow');
-                    if (emptyRow) emptyRow.remove();
-
-                    tbody.innerHTML = '';
-                    campaigns.forEach((c, idx) => {
-                        const statusClass = c.status === 'replied' ? 'status-replied' :
-                            c.status === 'failed' ? 'status-failed' :
-                                c.status === 'queued' ? 'status-queued' : 'status-sent';
-                        const statusIcon = c.status === 'replied' ? 'fa-reply' :
-                            c.status === 'failed' ? 'fa-xmark' :
-                                c.status === 'queued' ? 'fa-clock' : 'fa-check';
-                        const tr = document.createElement('tr');
-                        tr.className = 'hover:bg-slate-800/50 transition duration-150';
-                        tr.innerHTML = `
-                            <td class="px-4 py-3 font-mono text-slate-500">${idx + 1}</td>
-                            <td class="px-4 py-3 font-medium text-white">${escapeHtml(c.company_name || '-')}</td>
-                            <td class="px-4 py-3 font-mono text-blue-400">${escapeHtml(c.lead_email || '-')}</td>
-                            <td class="px-4 py-3 text-slate-300 max-w-xs truncate">${escapeHtml(c.subject || '-')}</td>
-                            <td class="px-4 py-3 font-mono text-slate-400 text-xs">${c.sent_at || '-'}</td>
-                            <td class="px-4 py-3">
-                                <span class="status-badge ${statusClass}">
-                                    <i class="fa-solid ${statusIcon} text-[10px]"></i>
-                                    ${c.status || 'sent'}
-                                </span>
-                            </td>
-                            <td class="px-4 py-3 text-slate-400 max-w-xs truncate text-xs" title="${escapeHtml(c.reply_snippet || '')}">${escapeHtml(c.reply_snippet ? c.reply_snippet.substring(0, 80) + '...' : '-')}</td>
-                        `;
-                        tbody.appendChild(tr);
-                    });
-                })
-                .catch(err => console.error('Campaign refresh error:', err));
-        }
-
-        function checkForReplies() {
-            fetch('/api/email/replies/new')
-                .then(r => r.json())
-                .then(data => {
-                    const allReplies = [...(data.live_replies || []), ...(data.db_replies || [])];
-                    allReplies.forEach(reply => {
-                        showToast(reply);
-                    });
-                    if (allReplies.length > 0) {
-                        refreshEmailStatus();
-                        refreshCampaigns();
-                    }
-                })
-                .catch(() => { });
-        }
-
-        function showToast(reply) {
-            const container = document.getElementById('toastContainer');
-            const toast = document.createElement('div');
-            toast.className = 'toast';
-            const company = reply.company || reply.company_name || 'Unknown';
-            const from = reply.from || reply.lead_email || '';
-            const subject = reply.subject || 'No subject';
-            const snippet = reply.snippet || reply.body_preview || '';
-
-            toast.innerHTML = `
-                <div class="flex items-start space-x-3">
-                    <div class="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
-                        <i class="fa-solid fa-reply text-emerald-400 text-sm"></i>
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <p class="text-sm font-semibold text-emerald-300">
-                            🔔 Reply from ${escapeHtml(company)}
-                        </p>
-                        <p class="text-xs text-slate-300 mt-0.5">${escapeHtml(from)}</p>
-                        <p class="text-xs text-slate-400 mt-1 font-medium">${escapeHtml(subject)}</p>
-                        <p class="text-xs text-slate-500 mt-0.5 truncate">${escapeHtml(snippet.substring(0, 120))}</p>
-                    </div>
-                    <button onclick="this.closest('.toast').classList.add('toast-exit'); setTimeout(() => this.closest('.toast').remove(), 300)" class="text-slate-500 hover:text-white text-xs ml-2 flex-shrink-0">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
+        toast.innerHTML = `
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                <div>
+                    <div style="font-size:13px;font-weight:600;color:#0C0C0C;">🔔 Client Reply from ${escapeHtml(company)}</div>
+                    <div style="font-size:11px;color:#185FA5;margin-top:2px;">${escapeHtml(from)}</div>
+                    <div style="font-size:11px;color:#6B6B66;margin-top:4px;">${escapeHtml(snippet.substring(0, 100))}...</div>
                 </div>
-            `;
-            container.appendChild(toast);
+                <button onclick="this.closest('.toast').remove()" style="background:none;border:none;color:#6B6B66;cursor:pointer;">
+                    <i class="ti ti-x" style="font-size:14px;"></i>
+                </button>
+            </div>
+        `;
+        container.appendChild(toast);
+        setTimeout(() => toast.remove(), 15000);
+    }
 
-            // Auto-dismiss after 15 seconds
-            setTimeout(() => {
-                if (toast.parentElement) {
-                    toast.classList.add('toast-exit');
-                    setTimeout(() => toast.remove(), 300);
-                }
-            }, 15000);
+    let countdownTimer = null;
+
+    function format12Hour(timeStr) {
+        if (!timeStr) return '09:00 AM';
+        const parts = timeStr.split(':');
+        if (parts.length < 2) return timeStr;
+        let h = parseInt(parts[0], 10);
+        const m = parts[1].padStart(2, '0');
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        h = h % 12;
+        if (h === 0) h = 12;
+        const hStr = h < 10 ? `0${h}` : `${h}`;
+        return `${hStr}:${m} ${ampm}`;
+    }
+
+    function updateTime12hPreview() {
+        const timeVal = document.getElementById('settingScheduleTime')?.value || '09:00';
+        const badge = document.getElementById('time12hPreview');
+        if (badge) badge.innerText = format12Hour(timeVal);
+    }
+
+    function calculateNextRunCountdown(timeStr) {
+        if (!timeStr) return 'Everyday at 09:00 AM';
+        const parts = timeStr.split(':');
+        if (parts.length < 2) return `Everyday at ${timeStr}`;
+        const h = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
+
+        const now = new Date();
+        const target = new Date();
+        target.setHours(h, m, 0, 0);
+
+        if (now >= target) {
+            target.setDate(target.getDate() + 1);
         }
 
-        async function refreshAutoScraperStatus() {
-            try {
-                const res = await fetch('/api/auto-scrape/status');
-                if (!res.ok) return;
-                const data = await res.json();
+        const diffMs = target - now;
+        const diffSecs = Math.floor(diffMs / 1000);
+        const hours = Math.floor(diffSecs / 3600);
+        const mins = Math.floor((diffSecs % 3600) / 60);
+        const secs = diffSecs % 60;
 
-                const badge = document.getElementById('autoScraperBadge');
-                const progressText = document.getElementById('autoScrapeProgressText');
-                const progressBar = document.getElementById('autoScrapeProgressBar');
-                const cityText = document.getElementById('autoScrapeCurrentCity');
-                const nextRunText = document.getElementById('autoScrapeNextRun');
-                const logText = document.getElementById('autoScrapeLog');
-                const toggleBtnText = document.getElementById('toggleAutoText');
-                const triggerBtn = document.getElementById('btnTriggerAutoNow');
+        const hStr = hours > 0 ? `${hours}h ` : '';
+        const mStr = `${mins}m `;
+        const sStr = `${secs}s`;
 
-                if (badge) {
-                    if (data.enabled) {
-                        badge.className = "ml-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20";
-                        badge.innerHTML = data.is_running ? '● RUNNING (SCRAPING NOW)' : '● ACTIVE (24/7 AUTO)';
-                        if (toggleBtnText) toggleBtnText.innerText = 'Pause Auto Scraper';
-                    } else {
-                        badge.className = "ml-2 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20";
-                        badge.innerHTML = '● PAUSED';
-                        if (toggleBtnText) toggleBtnText.innerText = 'Enable Auto Scraper';
-                    }
-                }
+        const dayPrefix = (target.getDate() === now.getDate()) ? 'Today' : 'Tomorrow';
+        const formatted12h = format12Hour(timeStr);
+        return `${dayPrefix} at ${formatted12h} (in ${hStr}${mStr}${sStr})`;
+    }
 
-                const cnt = data.today_collected || 0;
-                const target = data.target_goal || 100;
-                const pct = Math.min(100, Math.round((cnt / target) * 100));
+    function startLiveCountdown(enabled, timeStr) {
+        if (countdownTimer) clearInterval(countdownTimer);
+        const nextRunEl = document.getElementById('settingNextRunText');
+        if (!nextRunEl) return;
 
-                if (progressText) progressText.innerText = `${cnt} / ${target} Genuine Leads`;
-                if (progressBar) progressBar.style.width = `${pct}%`;
-                if (cityText) cityText.innerText = data.current_city || 'Global Rotation';
-                if (nextRunText) nextRunText.innerText = `Next Run: ${data.next_run || 'Scheduled'}`;
-                if (logText) logText.innerText = `Status: ${data.last_log || 'Idle'}`;
-                if (triggerBtn) triggerBtn.disabled = data.is_running;
-            } catch (e) {
-                console.error('Auto scraper status refresh error:', e);
+        if (!enabled) {
+            nextRunEl.innerText = 'Automation Stopped / Paused';
+            nextRunEl.style.color = '#791F1F';
+            return;
+        }
+
+        nextRunEl.style.color = '#0C0C0C';
+        const update = () => {
+            const curTime = document.getElementById('settingScheduleTime')?.value || timeStr || '09:00';
+            updateTime12hPreview();
+            nextRunEl.innerText = calculateNextRunCountdown(curTime);
+        };
+        update();
+        countdownTimer = setInterval(update, 1000);
+    }
+
+    async function loadSchedulerSettingsUI() {
+        try {
+            const resp = await fetch('/api/settings');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            
+            if (data.schedule_time) document.getElementById('settingScheduleTime').value = data.schedule_time;
+            if (data.schedule_query) document.getElementById('settingScheduleQuery').value = data.schedule_query;
+            if (data.daily_target) document.getElementById('settingDailyTarget').value = data.daily_target;
+            if (data.auto_email_send !== undefined) document.getElementById('settingAutoEmailSend').checked = data.auto_email_send;
+            if (data.smtp_email) document.getElementById('settingSenderEmail').value = data.smtp_email;
+            if (data.email_delay_seconds) document.getElementById('settingEmailDelay').value = data.email_delay_seconds;
+
+            updateTime12hPreview();
+            updateSchedulerBadgeUI(data.schedule_enabled, data.schedule_time);
+            startLiveCountdown(data.schedule_enabled, data.schedule_time);
+        } catch (e) {
+            console.error("Failed to load settings UI", e);
+        }
+    }
+
+    function updateSchedulerBadgeUI(enabled, timeStr) {
+        const badgeText = document.getElementById('schedulerBadgeText');
+        const badge = document.getElementById('schedulerBadge');
+        const formatted12h = format12Hour(timeStr || '09:00');
+
+        if (enabled) {
+            if (badge) {
+                badge.style.background = '#EAF3DE';
+                badge.style.color = '#3B6D11';
             }
-        }
-
-        async function toggleAutoScraper() {
-            try {
-                const res = await fetch('/api/auto-scrape/toggle', { method: 'POST' });
-                await res.json();
-                refreshAutoScraperStatus();
-            } catch (e) {
-                alert('Failed to toggle auto scraper state.');
+            if (badgeText) badgeText.innerText = `Scheduler Active · Daily at ${formatted12h}`;
+        } else {
+            if (badge) {
+                badge.style.background = '#FCEBEB';
+                badge.style.color = '#791F1F';
             }
+            if (badgeText) badgeText.innerText = `Automation Stopped / Paused`;
         }
+    }
 
-        async function triggerAutoScrapeNow() {
-            try {
-                const res = await fetch('/api/auto-scrape/trigger-now', { method: 'POST' });
-                const data = await res.json();
-                alert(data.message || 'Auto scrape job initiated.');
-                refreshAutoScraperStatus();
-            } catch (e) {
-                alert('Failed to trigger auto scrape job.');
+    function setSchedulePreset(timeVal) {
+        document.getElementById('settingScheduleTime').value = timeVal;
+        updateTime12hPreview();
+        startLiveCountdown(true, timeVal);
+    }
+
+    async function saveSchedulerSettings() {
+        const payload = {
+            schedule_time: document.getElementById('settingScheduleTime').value,
+            schedule_query: document.getElementById('settingScheduleQuery').value,
+            daily_target: parseInt(document.getElementById('settingDailyTarget').value) || 100,
+            auto_email_send: document.getElementById('settingAutoEmailSend').checked,
+            email_delay_seconds: parseInt(document.getElementById('settingEmailDelay').value) || 300
+        };
+
+        try {
+            const resp = await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const res = await resp.json();
+            showNotificationToast("Settings Saved", `Scheduler updated! Daily run set for ${payload.schedule_time}`, "success");
+            loadSchedulerSettingsUI();
+            refreshAutoScraperStatus();
+        } catch (e) {
+            showNotificationToast("Error", "Failed to save settings.", "error");
+        }
+    }
+
+    async function toggleScheduler(enable) {
+        const url = enable ? '/api/scheduler/start' : '/api/scheduler/stop';
+        try {
+            const resp = await fetch(url, { method: 'POST' });
+            const res = await resp.json();
+            const msg = enable ? "Automated daily cron scheduler started!" : "Automated daily cron scheduler stopped.";
+            showNotificationToast(enable ? "Scheduler Active" : "Scheduler Stopped", msg, enable ? "success" : "warning");
+            loadSchedulerSettingsUI();
+            refreshAutoScraperStatus();
+        } catch (e) {
+            showNotificationToast("Error", "Failed to toggle scheduler.", "error");
+        }
+    }
+
+    async function testScheduledRunNow() {
+        try {
+            const resp = await fetch('/api/scheduler/test-now', { method: 'POST' });
+            const data = await resp.json();
+            if (data.status === 'already_running') {
+                showNotificationToast("Run In Progress", data.message, "warning");
+            } else {
+                showNotificationToast("Test Run Started", data.message, "success");
             }
+            refreshAutoScraperStatus();
+        } catch (e) {
+            showNotificationToast("Error", "Failed to trigger test run.", "error");
         }
+    }
 
-        // Initialize email panel & start polling
-        refreshEmailStatus();
-        refreshCampaigns();
-        refreshAutoScraperStatus();
-        setInterval(refreshAutoScraperStatus, 5000); // refresh auto-scraper status every 5s
-        setInterval(refreshEmailStatus, 15000);   // status every 15s
-        setInterval(checkForReplies, 30000);       // check replies every 30s
-        setInterval(refreshCampaigns, 60000);      // refresh campaign table every 60s
-    </script>
+    function showNotificationToast(title, message, type) {
+        const container = document.getElementById('toastContainer');
+        const toast = document.createElement('div');
+        toast.className = 'toast';
+        let borderColor = '#378ADD';
+        if (type === 'success') borderColor = '#3B6D11';
+        if (type === 'warning' || type === 'error') borderColor = '#A32D2D';
+        toast.style.borderLeftColor = borderColor;
+
+        toast.innerHTML = `
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                <div>
+                    <div style="font-size:13px;font-weight:600;color:#0C0C0C;">${escapeHtml(title)}</div>
+                    <div style="font-size:11px;color:#6B6B66;margin-top:2px;">${escapeHtml(message)}</div>
+                </div>
+                <button onclick="this.closest('.toast').remove()" style="background:none;border:none;color:#6B6B66;cursor:pointer;">
+                    <i class="ti ti-x" style="font-size:14px;"></i>
+                </button>
+            </div>
+        `;
+        container.appendChild(toast);
+        setTimeout(() => toast.remove(), 6000);
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+
+    // Initialize polling on page load
+    fetchAllLeads();
+    refreshEmailStatus();
+    refreshCampaigns();
+    refreshAutoScraperStatus();
+    loadSchedulerSettingsUI();
+    setInterval(refreshAutoScraperStatus, 5000);
+    setInterval(refreshEmailStatus, 15000);
+    setInterval(checkForReplies, 30000);
+</script>
+
 </body>
-
 </html>

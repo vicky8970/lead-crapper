@@ -77,6 +77,21 @@ agent_state = {
 }
 
 
+# ─── Security Masking Helper ──────────────────────────────────────────
+
+def mask_secret(text: str) -> str:
+    """Mask tokens and passwords in string outputs."""
+    if not text or not isinstance(text, str):
+        return ""
+    if CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN in text:
+        text = text.replace(CLOUDFLARE_API_TOKEN, "********")
+    if SMTP_PASSWORD and SMTP_PASSWORD in text:
+        text = text.replace(SMTP_PASSWORD, "********")
+    if IMAP_PASSWORD and IMAP_PASSWORD in text:
+        text = text.replace(IMAP_PASSWORD, "********")
+    return text
+
+
 # ─── D1 Helpers ───────────────────────────────────────────────────────────────
 
 def _d1_url():
@@ -107,10 +122,12 @@ def d1_query(sql, params=None):
                 return results[0].get("results", [])
             return []
         else:
-            logger.error(f"D1 query error: {resp.status_code} — {resp.text[:300]}")
+            err_msg = resp.text[:300]
+            if "duplicate column name" not in err_msg.lower():
+                logger.error(f"D1 query error: {resp.status_code} — {mask_secret(err_msg)}")
             return None
     except Exception as e:
-        logger.error(f"D1 query exception: {e}")
+        logger.error(f"D1 query exception: {mask_secret(str(e))}")
         return None
 
 
@@ -484,7 +501,7 @@ def _process_incoming_email(server, uid):
     # Primary match: In-Reply-To header matches our Message-ID
     if in_reply_to:
         rows = d1_query(
-            "SELECT id, lead_email, company_name FROM email_campaigns WHERE message_id = ? AND status = 'sent' LIMIT 1",
+            "SELECT id, lead_email, company_name FROM email_campaigns WHERE message_id = ? LIMIT 1",
             [in_reply_to]
         )
         if rows:
@@ -496,27 +513,33 @@ def _process_incoming_email(server, uid):
             ref_id = ref_id.strip()
             if ref_id:
                 rows = d1_query(
-                    "SELECT id, lead_email, company_name FROM email_campaigns WHERE message_id = ? AND status = 'sent' LIMIT 1",
+                    "SELECT id, lead_email, company_name FROM email_campaigns WHERE message_id = ? LIMIT 1",
                     [ref_id]
                 )
                 if rows:
                     campaign = rows[0]
                     break
 
-    # Fallback match: sender email matches a lead we emailed
+    # Tertiary match: sender email matches a lead we emailed
     if not campaign:
         rows = d1_query(
-            "SELECT id, lead_email, company_name FROM email_campaigns WHERE LOWER(lead_email) = ? AND status = 'sent' LIMIT 1",
+            "SELECT id, lead_email, company_name FROM email_campaigns WHERE LOWER(lead_email) = ? LIMIT 1",
             [sender_email]
         )
         if rows:
             campaign = rows[0]
 
+    # Fallback match: check leads table directly
     if not campaign:
-        return  # Not a reply to our campaign
+        rows = d1_query(
+            "SELECT id, email AS lead_email, company_name FROM leads WHERE LOWER(email) = ? LIMIT 1",
+            [sender_email]
+        )
+        if rows:
+            campaign = rows[0]
 
-    campaign_id = campaign.get("id")
-    company_name = campaign.get("company_name", "")
+    company_name = campaign.get("company_name", "") if campaign else "External Lead / Contact"
+    campaign_id = campaign.get("id") if campaign else None
 
     logger.info(f"🔔 REPLY DETECTED from {sender_email} ({company_name}) — Subject: {subject}")
 
