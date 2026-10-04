@@ -1,8 +1,24 @@
+# Python (legacy)
 venv/
 __pycache__/
 *.pyc
+
+# Environment
 .env
+
+# Output files
 output/*
 !output/.gitkeep
+
+# IDE
 .vscode/
 .idea/
+
+# Node.js / TypeScript
+node_modules/
+dist/
+.wrangler/
+
+# OS
+.DS_Store
+Thumbs.db

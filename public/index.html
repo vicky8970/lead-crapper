@@ -624,6 +624,11 @@
             if (!tbody) return;
 
             if (leads.length === 0) {
+                const existingRows = tbody.querySelectorAll('tr:not(#emptyRow)');
+                if (existingRows.length > 0) {
+                    // Do not wipe out live table rows if D1 fetch returns empty!
+                    return;
+                }
                 tbody.innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">No leads scraped yet. Click <strong>Discover leads</strong> to extract business leads.</td></tr>`;
                 document.getElementById('statTotalScraped').innerText = 0;
                 document.getElementById('statValidEmails').innerText = 0;
@@ -739,13 +744,15 @@
             }
         };
 
-        eventSource.onerror = function () {
-            logMessage("[System] Connection closed or finished.");
-            stopScraping();
+        eventSource.onerror = function (e) {
+            if (eventSource && eventSource.readyState === EventSource.CLOSED) {
+                logMessage("[System] Connection closed.");
+                stopScraping();
+            }
         };
     }
 
-    function stopScraping() {
+    function stopScraping(userInitiated = false) {
         fetch('/api/scrape/stop', { method: 'POST' }).catch(e => console.error('Stop scrape call failed:', e));
         if (eventSource) {
             eventSource.close();
@@ -762,7 +769,8 @@
         }
         const stText = document.getElementById("statusText");
         if (stText) stText.innerText = "Idle";
-        logMessage("[System] Scraping session stopped by user.");
+        logMessage(userInitiated ? "[System] Scraping session stopped by user." : "[System] Scraping session completed.");
+        fetchAllLeads();
         if (typeof refreshAutoScraperStatus === 'function') refreshAutoScraperStatus();
     }
 
@@ -823,23 +831,15 @@
         });
     }
 
-    async function clearData() {
-        if (!confirm("Are you sure you want to clear all scraped lead files?")) return;
-        try {
-            const res = await fetch('/api/clear?confirm=true', { method: 'POST' });
-            const data = await res.json();
-            if (data.status === 'success') {
-                scrapedCount = 0;
-                validEmails = 0;
-                validPhones = 0;
-                noWebsiteCount = 0;
-                updateStats();
-                document.getElementById("leadTableBody").innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">Data cleared. Click <strong>Discover leads</strong> to start fresh.</td></tr>`;
-                logMessage("[System] All lead files cleared successfully.");
-            }
-        } catch (e) {
-            alert("Failed to clear data files.");
-        }
+    function clearData() {
+        if (!confirm("Are you sure you want to clear the current screen view? (All database records will remain safely preserved in Cloudflare D1)")) return;
+        scrapedCount = 0;
+        validEmails = 0;
+        validPhones = 0;
+        noWebsiteCount = 0;
+        updateStats();
+        document.getElementById("leadTableBody").innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">Screen view cleared. Click <strong>Discover leads</strong> to start fresh.</td></tr>`;
+        logMessage("[System] Frontend screen view cleared. All records remain safely preserved in Cloudflare D1.");
     }
 
     async function refreshAutoScraperStatus() {
