@@ -118,25 +118,32 @@ export function cleanCompanyName(
   url: string,
   jsonLdName = ""
 ): string {
-  if (jsonLdName && !isJunkCompanyName(jsonLdName)) {
+  if (jsonLdName && jsonLdName.length >= 3 && !isJunkCompanyName(jsonLdName)) {
     return jsonLdName.trim();
   }
 
   if (rawTitle) {
-    let clean = rawTitle
-      .replace(
-        /(\||-|:)\s*(contact|about|home|software|website|services|official|pvt|ltd|inc|llc|india|delhi|usa|uk).*$/i,
-        ""
-      )
-      .trim();
-    clean = clean.replace(/\s*-\s*(Software|Web|Mobile).*$/i, "").trim();
-    if (!isJunkCompanyName(clean)) return clean;
+    let clean = rawTitle.trim();
+    // Split branding segment e.g. "Title - BrandName" or "Title | BrandName"
+    const parts = clean.split(/\s+[-|:]\s+/);
+    if (parts.length > 1) {
+      const lastPart = parts[parts.length - 1].trim();
+      const firstPart = parts[0].trim();
+      if (lastPart.length >= 3 && !isJunkCompanyName(lastPart)) {
+        clean = lastPart;
+      } else if (firstPart.length >= 3 && !isJunkCompanyName(firstPart)) {
+        clean = firstPart;
+      }
+    }
+    // Clean listicle numbers or generic prefixes
+    clean = clean.replace(/^(top|best|\d+|\b\d+\s+top\b|\b\d+\s+best\b)\s*/gi, "").trim();
+    if (clean.length >= 3 && !isJunkCompanyName(clean)) return clean;
   }
 
   const domain = extractDomain(url);
   const parts = domain.split(".");
   const base = parts[0].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  return base.length > 2 ? `${base} Technologies` : domain;
+  return base.length > 2 ? base : domain;
 }
 
 // ─── Lead Quality Validation ────────────────────────────────────────────────
@@ -331,20 +338,34 @@ export async function saveSettings(db: D1Database, settings: AppSettings): Promi
   }
 }
 
-// ─── CSV/Excel Generation Helpers ───────────────────────────────────────────
+
 
 /**
- * Convert an array of lead rows into a CSV string.
+ * Verify whether an email's domain has active MX mail records via Cloudflare DNS-over-HTTPS.
+ * Prevents sending emails to non-existent domains that bounce back with 550 User Not Found.
  */
-export function generateCSV(leads: Record<string, string>[], fieldnames: readonly string[]): string {
-  const header = fieldnames.join(",");
-  const rows = leads.map((lead) =>
-    fieldnames
-      .map((field) => {
-        const val = (lead[field] || "").replace(/"/g, '""');
-        return `"${val}"`;
-      })
-      .join(",")
-  );
-  return [header, ...rows].join("\n");
+export async function checkMxRecords(email: string | undefined | null): Promise<boolean> {
+  if (!email || typeof email !== "string" || !email.includes("@")) return false;
+  const domain = email.trim().split("@")[1]?.toLowerCase();
+  if (!domain || domain.includes("example.com") || domain.includes("localhost")) return false;
+
+  try {
+    const resp = await fetch(`https://1.1.1.1/dns-query?name=${encodeURIComponent(domain)}&type=MX`, {
+      headers: { Accept: "application/dns-json" },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!resp.ok) return true;
+    const data = (await resp.json()) as any;
+    if (data && Array.isArray(data.Answer) && data.Answer.length > 0) {
+      return true;
+    }
+    // Status 3 = NXDOMAIN or empty Answer array = Domain does not exist or has no mail servers!
+    if (data.Status === 3 || (Array.isArray(data.Answer) && data.Answer.length === 0)) {
+      console.warn(`[MX Check] Domain ${domain} has no MX records. Flagging invalid email: ${email}`);
+      return false;
+    }
+  } catch {
+    return true; // Fallback to true if network/DNS query fails
+  }
+  return true;
 }

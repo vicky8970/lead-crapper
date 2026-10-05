@@ -27,8 +27,33 @@ const app = new Hono<HonoEnv>();
 
 // ─── Middleware ──────────────────────────────────────────────────────────────
 
-app.use("*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["*"] }));
-app.use("*", secureHeaders());
+app.use(
+  "*",
+  cors({
+    origin: (origin) => origin || "*",
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Requested-With"],
+    maxAge: 86400,
+  })
+);
+
+app.use(
+  "*",
+  secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://cdn.jsdelivr.net"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com", "https://cdn.jsdelivr.net"],
+      imgSrc: ["'self'", "data:", "https:"],
+      connectSrc: ["'self'", "https:"],
+    },
+    strictTransportSecurity: "max-age=63072000; includeSubDomains; preload",
+    xFrameOptions: "DENY",
+    xContentTypeOptions: "nosniff",
+    referrerPolicy: "strict-origin-when-cross-origin",
+  })
+);
 
 // Rate limiting middleware (in-memory per-isolate, basic protection)
 const rateLimitStore = new Map<string, number[]>();
@@ -69,7 +94,7 @@ app.get("/", (c) => {
 // ─── Lead API Endpoints ─────────────────────────────────────────────────────
 
 app.get("/api/leads", async (c) => {
-  const query = c.req.query("q");
+  const query = sanitizeString(c.req.query("q"), 100);
   const leads = query ? await searchLeads(c.env.DB, query) : await getAllLeads(c.env.DB);
   return c.json({ count: leads.length, leads });
 });

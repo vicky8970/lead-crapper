@@ -160,73 +160,133 @@ function isExcludedSearchResult(url: string): boolean {
 }
 
 /**
- * Search DuckDuckGo/Bing organic search endpoints using Cheerio.
+ * Search Bing, Google, and DuckDuckGo organic search endpoints using Cheerio.
  * Filters out ad links, trending topics, footers, and non-business domains.
+ * Prioritizes Bing and Google on Cloudflare Workers for high reliability without CAPTCHA.
  */
 async function duckduckgoHTMLSearch(query: string, maxResults = 30): Promise<SearchResult[]> {
   const results: SearchResult[] = [];
+  const seenHrefs = new Set<string>();
 
-  // Primary: DuckDuckGo HTML Endpoint (Standard organic search results)
+  const addResult = (title: string, body: string, href: string) => {
+    if (!title || title.length < 3 || !href || !href.startsWith("http")) return;
+    if (isExcludedSearchResult(href)) return;
+    const cleanHref = href.split("?")[0].toLowerCase();
+    if (seenHrefs.has(cleanHref)) return;
+    seenHrefs.add(cleanHref);
+    results.push({ title, body, href });
+  };
+
+  // Primary: Bing Search HTML Endpoint (Fast & Highly Reliable on Cloudflare Workers)
   try {
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-    const resp = await fetch(searchUrl, {
+    const qLower = query.toLowerCase();
+    const isIndia = ["gurgaon", "delhi", "mumbai", "bangalore", "pune", "noida", "hyderabad", "chennai", "india", "justdial", "sulekha", "indiamart"].some(
+      (k) => qLower.includes(k)
+    );
+    const mktParam = isIndia ? "&setmkt=en-IN&cc=IN" : "&setmkt=en-US&cc=US";
+    const langHeader = isIndia ? "en-IN,en-US;q=0.9,en;q=0.8" : "en-US,en;q=0.9";
+
+    const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}${mktParam}&count=40`;
+    const resp = await fetch(bingUrl, {
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Language": langHeader,
       },
+      signal: AbortSignal.timeout(6000),
     });
 
     if (resp.ok) {
       const html = await resp.text();
       const $ = cheerio.load(html);
 
-      $(".result").each((_, el) => {
+      $("#b_results .b_algo").each((_, el) => {
         if (results.length >= maxResults) return false;
-        const linkEl = $(el).find("a.result__a").first();
-        let href = linkEl.attr("href") || "";
-        const title = linkEl.text().trim();
-        const body = $(el).find(".result__snippet").text().trim() || title;
+        const titleEl = $(el).find("h2 a").first();
+        const title = titleEl.text().trim();
+        let href = titleEl.attr("href") || "";
+        const cite = $(el).find("cite").text().trim();
+        const body = $(el).find(".b_caption p, p").text().trim() || title;
 
-        if (href.includes("uddg=")) {
-          const match = href.match(/uddg=([^&]+)/);
-          if (match) href = decodeURIComponent(match[1]);
+        // Unwrap Bing redirect link using cite tag if href contains /ck/a?!
+        if (!href || href.includes("/ck/a?!") || !href.startsWith("http")) {
+          if (cite) {
+            let cleanCite = cite.split(" ")[0].replace(/\s*›\s*/g, "/").replace(/\s+/g, "");
+            if (!cleanCite.startsWith("http")) cleanCite = "https://" + cleanCite;
+            href = cleanCite;
+          }
         }
-        if (href.startsWith("//")) href = "https:" + href;
 
-        if (title && title.length > 3 && href.startsWith("http") && !isExcludedSearchResult(href)) {
-          results.push({ title, body, href });
+        if (title && href && href.startsWith("http")) {
+          addResult(title, body, href);
         }
       });
     }
   } catch (e) {
-    console.error(`[DDG HTML Search Error] Query: "${query}" — ${e}`);
+    console.error(`[Bing Search Provider Notice] Query: "${query}" — ${e}`);
   }
 
-  // Backup 1: DuckDuckGo Lite Endpoint
-  if (results.length === 0) {
+  // Secondary: Google Search HTML Endpoint
+  if (results.length < maxResults) {
     try {
-      const searchUrl = "https://lite.duckduckgo.com/lite/";
-      const resp = await fetch(searchUrl, {
-        method: "POST",
+      const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&gbv=1&num=30`;
+      const resp = await fetch(googleUrl, {
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-          "Content-Type": "application/x-www-form-urlencoded",
           Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "en-US,en;q=0.9",
         },
-        body: `q=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(5000),
       });
 
       if (resp.ok) {
         const html = await resp.text();
         const $ = cheerio.load(html);
 
-        $("a.result-link, tr td.result-snippet a").each((_, el) => {
+        $("a").each((_, el) => {
           if (results.length >= maxResults) return false;
           let href = $(el).attr("href") || "";
           const title = $(el).text().trim();
+
+          if (href.startsWith("/url?q=")) {
+            const target = decodeURIComponent(href.split("/url?q=")[1].split("&")[0]);
+            if (target.startsWith("http") && !target.includes("google.com") && !target.includes("google.co.in")) {
+              addResult(title || "Business Lead", title, target);
+            }
+          }
+        });
+      }
+    } catch (e) {
+      console.error(`[Google Search Provider Notice] Query: "${query}" — ${e}`);
+    }
+  }
+
+  // Tertiary: DuckDuckGo HTML Endpoint (Short timeout)
+  if (results.length < maxResults) {
+    try {
+      const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+      const resp = await fetch(searchUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+        signal: AbortSignal.timeout(3000),
+      });
+
+      if (resp.ok) {
+        const html = await resp.text();
+        const $ = cheerio.load(html);
+
+        $(".result").each((_, el) => {
+          if (results.length >= maxResults) return false;
+          const linkEl = $(el).find("a.result__a").first();
+          let href = linkEl.attr("href") || "";
+          const title = linkEl.text().trim();
+          const body = $(el).find(".result__snippet").text().trim() || title;
 
           if (href.includes("uddg=")) {
             const match = href.match(/uddg=([^&]+)/);
@@ -234,57 +294,13 @@ async function duckduckgoHTMLSearch(query: string, maxResults = 30): Promise<Sea
           }
           if (href.startsWith("//")) href = "https:" + href;
 
-          if (title && title.length > 3 && href.startsWith("http") && !isExcludedSearchResult(href)) {
-            const parentTr = $(el).closest("tr").next();
-            const body = parentTr.find("td.result-snippet").text().trim() || title;
-            results.push({ title, body, href });
+          if (title && href.startsWith("http")) {
+            addResult(title, body, href);
           }
         });
       }
     } catch (e) {
-      console.error(`[DDG Lite Error] Query: "${query}" — ${e}`);
-    }
-  }
-
-  // Backup 2: Bing Search HTML Endpoint
-  if (results.length === 0) {
-    try {
-      const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
-      const resp = await fetch(bingUrl, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-          Accept: "text/html,application/xhtml+xml",
-        },
-      });
-
-      if (resp.ok) {
-        const html = await resp.text();
-        const $ = cheerio.load(html);
-
-        $("#b_results .b_algo").each((_, el) => {
-          if (results.length >= maxResults) return false;
-          const titleEl = $(el).find("h2 a").first();
-          const title = titleEl.text().trim();
-          let href = titleEl.attr("href") || "";
-          const body = $(el).find(".b_caption p").text().trim() || title;
-
-          if (href.includes("/ck/a?!")) {
-            const uMatch = href.match(/u=a1([^&]+)/);
-            if (uMatch) {
-              try {
-                href = atob(uMatch[1]);
-              } catch {}
-            }
-          }
-
-          if (title && href && href.startsWith("http") && !isExcludedSearchResult(href)) {
-            results.push({ title, body, href });
-          }
-        });
-      }
-    } catch (e) {
-      console.error(`[Bing Search Fallback Error] Query: "${query}" — ${e}`);
+      console.error(`[DDG Search Provider Notice] Query: "${query}" — ${e}`);
     }
   }
 
@@ -435,9 +451,9 @@ export async function discoverSearchTargets(
   const loc = location || parsed.location;
 
   const queries = [
-    `${prompt} contact email phone`,
-    `${cleanNiche} in ${loc} official website contact us`,
-    `${cleanNiche} company ${loc} phone email address`,
+    `${cleanNiche} in ${loc} phone email`,
+    `${cleanNiche} ${loc} contact details phone`,
+    `${cleanNiche} company ${loc} address phone email`,
   ];
 
   const snippetLeads: Array<{
@@ -493,3 +509,86 @@ export async function discoverSearchTargets(
 
   return { snippetLeads, targetUrls };
 }
+
+// ─── Gemini AI Search Grounding Lead Discovery Engine ───────────────────────
+
+/**
+ * Discover business leads using Google Gemini API with Google Search Grounding.
+ * Connects directly to Google's live real-time search index via Gemini 2.0 Flash.
+ * Bypasses Cloudflare datacenter IP bot-blocking completely.
+ */
+export async function discoverLeadsWithGemini(
+  prompt: string,
+  location: string,
+  apiKey: string,
+  targetCount = 20
+): Promise<Array<Record<string, string>>> {
+  if (!apiKey || apiKey === "YOUR_GEMINI_API_KEY_HERE") {
+    console.log("[Gemini API Notice] No valid GEMINI_API_KEY configured.");
+    return [];
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const systemInstruction = `You are an elite lead generation scraper. Find verified, genuine business leads matching requirement: "${prompt}". Location: "${location}".
+Extract real-world business listings from your live search tools.
+Return a valid JSON array containing up to ${targetCount} unique lead objects.
+Each lead object MUST have:
+- "company_name": (string, clean company name)
+- "contact_name": (string, contact person or founder/owner name)
+- "email": (string, ONLY real, publicly listed official email address found on the web or website contact page. Leave as "" if no official email address is publicly listed. Do NOT guess or generate fake emails like contact@domain.com)
+- "phone": (string, E.164 formatted phone number with country code, e.g. +91 98100 12345 or +44 20 7946 0192)
+- "website": (string, official website URL or "" if directory listing only)
+- "website_status": (string, "Official Website" or "No Website (Web Dev Prospect)")
+- "address": (string, physical office location or city, state)
+- "source_url": (string, source web URL or directory link)
+- "raw_json": (string, short snippet description of the business)
+
+IMPORTANT: Return ONLY a raw JSON array inside a \`\`\`json \`\`\` code block. Do NOT include extra conversational text outside the JSON code block.`;
+
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: `Extract ${targetCount} real verified business leads for requirement: "${prompt}" in "${location}".`,
+              },
+            ],
+          },
+        ],
+        tools: [{ googleSearch: {} }],
+        systemInstruction: {
+          parts: [{ text: systemInstruction }],
+        },
+      }),
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      console.error(`[Gemini API Error] Status ${resp.status}: ${errText.slice(0, 300)}`);
+      return [];
+    }
+
+    const data = (await resp.json()) as any;
+    const textResp = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+
+    const jsonMatch = textResp.match(/```json\s*([\s\S]*?)\s*```/) || textResp.match(/(\[\s*\{[\s\S]*\}\s*\])/);
+    const jsonStr = jsonMatch ? jsonMatch[1] : textResp;
+
+    const parsedLeads = JSON.parse(jsonStr);
+    if (Array.isArray(parsedLeads)) {
+      return parsedLeads;
+    }
+  } catch (e) {
+    console.error(`[Gemini API Extraction Notice] ${e}`);
+  }
+
+  return [];
+}
+

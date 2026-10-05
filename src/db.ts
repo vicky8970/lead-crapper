@@ -256,7 +256,12 @@ export async function generateLeadsCSV(db: D1Database): Promise<string> {
   const header = FIELDNAMES.join(",");
   const rows = leads.map((lead) =>
     FIELDNAMES.map((field) => {
-      const val = String((lead as any)[field] || "").replace(/"/g, '""');
+      let val = String((lead as any)[field] || "");
+      // Prevent CSV Formula Injection
+      if (/^[=+\-@\t\r]/.test(val)) {
+        val = "'" + val;
+      }
+      val = val.replace(/"/g, '""');
       return `"${val}"`;
     }).join(",")
   );

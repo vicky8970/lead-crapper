@@ -120,21 +120,12 @@ export const DIRECTORY_DOMAINS = new Set([
 ]);
 
 export const LISTICLE_INVALID_PATTERNS = [
-  /\btop\s+\d+/i,
-  /\bbest\s+\d+/i,
-  /\blist\s+of\b/i,
-  /\breport\b/i,
-  /\breviews?\b/i,
-  /\brankings?\b/i,
   /\bchecking\s+your\b/i,
   /\bjust\s+a\s+moment\b/i,
-  /\b403\b/i,
-  /\bforbidden\b/i,
-  /\bcompanies\s+in\b/i,
-  /\bfirms\s+in\b/i,
-  /\bagencies\s+in\b/i,
-  /\bexcellence\b/i,
-  /\bdirectory\b/i,
+  /\b403\s+forbidden\b/i,
+  /\baccess\s+denied\b/i,
+  /\battention\s+required\b/i,
+  /\bcloudflare\b/i,
 ];
 
 export const TARGET_ROTATION_CITIES = [

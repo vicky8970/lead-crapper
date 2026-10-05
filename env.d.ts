@@ -24,6 +24,8 @@ export interface Env {
 
   NOTIFY_EMAIL: string;
 
+  GEMINI_API_KEY?: string;
+
   EMAIL_SEND_DELAY: string;
   EMAIL_SCAN_INTERVAL: string;
   EMAIL_SUBJECT: string;

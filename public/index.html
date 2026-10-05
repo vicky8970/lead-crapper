@@ -152,7 +152,7 @@
           <button onclick="downloadExport('csv')" title="Download CSV" style="background:#fff;color:#0C0C0C;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;">
             <i class="ti ti-file-text" style="font-size:15px;"></i>CSV
           </button>
-          <button onclick="clearData()" title="Clear all data" style="background:#fff;color:#A32D2D;border:0.5px solid #F09595;border-radius:8px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+          <button onclick="openClearModal()" title="Permanently clear all data from database" style="background:#fff;color:#A32D2D;border:0.5px solid #F09595;border-radius:8px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
             <i class="ti ti-trash" style="font-size:15px;"></i>
           </button>
         </div>
@@ -232,11 +232,12 @@
                 <th style="padding:8px;font-weight:400;">Phone</th>
                 <th style="padding:8px;font-weight:400;">Address</th>
                 <th style="padding:8px 16px;font-weight:400;">Status</th>
+                <th style="padding:8px 16px;font-weight:400;">Action</th>
               </tr>
             </thead>
             <tbody id="leadTableBody">
               <tr id="emptyRow">
-                <td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">
+                <td colspan="6" style="text-align:center;padding:30px;color:#6B6B66;">
                   No leads scraped yet. Click <strong>Discover leads</strong> to extract business leads.
                 </td>
               </tr>
@@ -500,6 +501,32 @@
 <!-- Toast Container -->
 <div id="toastContainer" class="toast-container"></div>
 
+<!-- Custom Confirmation Modal for Permanent Clear -->
+<div id="confirmClearModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.4);backdrop-filter:blur(3px);z-index:99999;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;border:0.5px solid #E5E5E0;padding:24px;max-width:440px;width:90%;box-shadow:0 20px 40px rgba(0,0,0,0.15);">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+      <div style="width:40px;height:40px;border-radius:10px;background:#FCEBEB;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+        <i class="ti ti-trash-x" style="color:#A32D2D;font-size:22px;"></i>
+      </div>
+      <div>
+        <h3 style="font-size:16px;font-weight:600;color:#0C0C0C;margin:0;">Permanently Delete All Leads?</h3>
+        <p style="font-size:12px;color:#6B6B66;margin:2px 0 0;">Cloudflare D1 Database Wipe</p>
+      </div>
+    </div>
+    <p style="font-size:13px;color:#6B6B66;line-height:1.5;margin:0 0 20px 0;">
+      Are you sure you want to <strong>permanently delete all lead records</strong> from Cloudflare D1 database? All tables and metric statistics will be erased and cannot be recovered.
+    </p>
+    <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;">
+      <button onclick="closeClearModal()" style="background:#FAFAF8;color:#0C0C0C;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;cursor:pointer;">
+        Cancel
+      </button>
+      <button onclick="executePermanentClear()" id="btnConfirmDelete" style="background:#A32D2D;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:6px;">
+        <i class="ti ti-trash" style="font-size:15px;"></i>Delete Permanently
+      </button>
+    </div>
+  </div>
+</div>
+
 <script>
     let eventSource = null;
     let scrapedCount = 0;
@@ -648,6 +675,12 @@
                 const badgeColor = isNoWeb ? '#A32D2D' : '#27500A';
                 const badgeText = isNoWeb ? 'No Official Website' : 'Official Website';
 
+                const emailActionHtml = lead.email ? `
+                  <button onclick="sendEmailToLead('${escapeHtml(lead.email)}', this)" style="background:#0F172A;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
+                    <i class="ti ti-send" style="font-size:11px;"></i> Send HTML Email
+                  </button>
+                ` : `<span style="color:#A0A09C;font-size:11px;">No Email</span>`;
+
                 html += `
                   <tr style="border-bottom:0.5px solid #E5E5E0;">
                     <td style="padding:10px 16px;font-weight:600;color:#0C0C0C;">
@@ -661,6 +694,9 @@
                       <span style="background:${badgeBg};color:${badgeColor};padding:3px 8px;border-radius:4px;font-size:11px;font-weight:500;">
                         ${badgeText}
                       </span>
+                    </td>
+                    <td style="padding:10px 16px;">
+                      ${emailActionHtml}
                     </td>
                   </tr>
                 `;
@@ -676,12 +712,8 @@
         }
     }
 
-    function downloadExport(type) {
-        if (type === 'xlsx') {
-            window.location.href = '/api/download/xlsx';
-        } else {
-            window.location.href = '/api/download/csv';
-        }
+    function downloadExport() {
+        window.location.href = '/api/download/csv';
     }
 
     function startScraping() {
@@ -689,7 +721,7 @@
         const promptText = (promptInput ? promptInput.value : "").trim();
 
         if (!promptText) {
-            alert("Please enter your requirement prompt or select a quick prompt!");
+            showToast("Please enter your requirement prompt or select a quick prompt!", "warning", "Prompt Required");
             return;
         }
 
@@ -794,12 +826,19 @@
             statusBadgeHtml = `<span style="color:#791F1F;background:#FCEBEB;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:500;">No website</span>`;
         }
 
+        const emailActionHtml = data.email ? `
+            <button onclick="sendEmailToLead('${escapeHtml(data.email)}', this)" style="background:#0F172A;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
+                <i class="ti ti-send" style="font-size:11px;"></i> Send HTML Email
+            </button>
+        ` : `<span style="color:#A0A09C;font-size:11px;">No Email</span>`;
+
         tr.innerHTML = `
             <td style="padding:10px 16px;color:#0C0C0C;font-weight:500;">${escapeHtml(data.company_name || 'N/A')}</td>
             <td style="padding:10px;color:#185FA5;">${data.email ? `<a href="mailto:${escapeHtml(data.email)}" style="color:#185FA5;text-decoration:none;">${escapeHtml(data.email)}</a>` : '<span style="color:#6B6B66;">-</span>'}</td>
             <td style="padding:10px;color:#0C0C0C;">${escapeHtml(data.phone || '-')}</td>
             <td style="padding:10px;color:#6B6B66;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(data.address || '')}">${escapeHtml(data.address || '-')}</td>
             <td style="padding:10px 16px;">${statusBadgeHtml}</td>
+            <td style="padding:10px 16px;">${emailActionHtml}</td>
         `;
 
         tbody.insertBefore(tr, tbody.firstChild);
@@ -831,15 +870,59 @@
         });
     }
 
-    function clearData() {
-        if (!confirm("Are you sure you want to clear the current screen view? (All database records will remain safely preserved in Cloudflare D1)")) return;
-        scrapedCount = 0;
-        validEmails = 0;
-        validPhones = 0;
-        noWebsiteCount = 0;
-        updateStats();
-        document.getElementById("leadTableBody").innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">Screen view cleared. Click <strong>Discover leads</strong> to start fresh.</td></tr>`;
-        logMessage("[System] Frontend screen view cleared. All records remain safely preserved in Cloudflare D1.");
+    function openClearModal() {
+        const modal = document.getElementById("confirmClearModal");
+        if (modal) modal.style.display = "flex";
+    }
+
+    function closeClearModal() {
+        const modal = document.getElementById("confirmClearModal");
+        if (modal) modal.style.display = "none";
+    }
+
+    async function executePermanentClear() {
+        const btn = document.getElementById("btnConfirmDelete");
+        if (btn) {
+            btn.disabled = true;
+            btn.innerText = "Deleting...";
+        }
+
+        try {
+            const res = await fetch("/api/clear?confirm=true", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ confirm: true }),
+            });
+
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.message || "Failed to clear database.");
+            }
+
+            // Permanently reset frontend counters & view
+            scrapedCount = 0;
+            validEmails = 0;
+            validPhones = 0;
+            noWebsiteCount = 0;
+            updateStats();
+
+            const tbody = document.getElementById("leadTableBody");
+            if (tbody) {
+                tbody.innerHTML = `<tr id="emptyRow"><td colspan="5" style="text-align:center;padding:30px;color:#6B6B66;">All lead records permanently deleted from Cloudflare D1. Click <strong>Discover leads</strong> to start fresh.</td></tr>`;
+            }
+
+            logMessage("[System] All lead records permanently deleted from Cloudflare D1 database.");
+            showToast("All lead records were permanently deleted from Cloudflare D1 database.", "success", "Data Cleared");
+        } catch (e) {
+            showToast(e.message || "Error permanently clearing database.", "error", "Clear Failed");
+            logMessage(`[Error] Clear failed: ${e.message}`);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = `<i class="ti ti-trash" style="font-size:15px;"></i>Delete Permanently`;
+            }
+            closeClearModal();
+        }
     }
 
     async function refreshAutoScraperStatus() {
@@ -897,8 +980,9 @@
             const res = await fetch('/api/auto-scrape/toggle', { method: 'POST' });
             await res.json();
             refreshAutoScraperStatus();
+            showToast('Auto scraper schedule updated.', 'success', 'Auto Scraper');
         } catch (e) {
-            alert('Failed to toggle auto scraper state.');
+            showToast('Failed to toggle auto scraper state.', 'error', 'Auto Scraper Error');
         }
     }
 
@@ -906,10 +990,40 @@
         try {
             const res = await fetch('/api/auto-scrape/trigger-now', { method: 'POST' });
             const data = await res.json();
-            alert(data.message || 'Auto scrape job initiated.');
+            showToast(data.message || 'Auto scrape job initiated.', 'success', 'Job Triggered');
             refreshAutoScraperStatus();
         } catch (e) {
-            alert('Failed to trigger auto scrape job.');
+            showToast('Failed to trigger auto scrape job.', 'error', 'Trigger Error');
+        }
+    }
+
+    async function sendEmailToLead(email, btnEl) {
+        if (!email) return;
+        const oldText = btnEl.innerHTML;
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="ti ti-loader spin"></i> Sending...';
+        try {
+            const res = await fetch('/api/email/send-now', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lead_email: email })
+            });
+            const data = await res.json();
+            if (data.success) {
+                btnEl.style.background = '#15803D';
+                btnEl.innerHTML = '<i class="ti ti-check"></i> Sent';
+                refreshEmailStatus();
+                if (typeof refreshCampaigns === 'function') refreshCampaigns();
+                showToast('HTML outreach email sent to ' + email, 'success', 'Email Sent');
+            } else {
+                showToast(data.error || 'Failed to send email via SMTP', 'error', 'SMTP Error');
+                btnEl.disabled = false;
+                btnEl.innerHTML = oldText;
+            }
+        } catch (e) {
+            showToast('Error sending email: ' + e.message, 'error', 'Network Error');
+            btnEl.disabled = false;
+            btnEl.innerHTML = oldText;
         }
     }
 
@@ -918,9 +1032,9 @@
             const res = await fetch('/api/email/status');
             if (!res.ok) return;
             const data = await res.json();
-            document.getElementById('emailSentCount').innerText = data.sent_count || 0;
-            document.getElementById('emailRepliesCount').innerText = data.replies_count || 0;
-            document.getElementById('emailQueueCount').innerText = data.queue_size || 0;
+            document.getElementById('emailSentCount').innerText = data.total_sent ?? data.sent_count ?? 0;
+            document.getElementById('emailRepliesCount').innerText = data.total_replies ?? data.replies_count ?? 0;
+            document.getElementById('emailQueueCount').innerText = data.queue_size ?? 0;
 
             const badge = document.getElementById('emailAgentBadge');
             const toggleText = document.getElementById('toggleEmailText');
@@ -945,8 +1059,9 @@
         try {
             await fetch(endpoint, { method: 'POST' });
             refreshEmailStatus();
+            showToast(emailAgentPaused ? 'Email agent resumed.' : 'Email agent paused.', 'info', 'Email Agent');
         } catch (e) {
-            alert('Failed to update email agent state.');
+            showToast('Failed to update email agent state.', 'error', 'Email Agent Error');
         }
     }
 
@@ -1010,28 +1125,74 @@
         } catch (e) {}
     }
 
-    function showToast(reply) {
+    function showToast(msg, type = 'info', title = '') {
         const container = document.getElementById('toastContainer');
+        if (!container) return;
+
         const toast = document.createElement('div');
         toast.className = 'toast';
-        const company = reply.company || reply.company_name || 'Unknown';
-        const from = reply.from || reply.lead_email || '';
-        const snippet = reply.snippet || reply.body_preview || '';
 
-        toast.innerHTML = `
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+        let borderLeftColor = '#185FA5';
+        let iconClass = 'ti-info-circle-filled';
+        let iconColor = '#185FA5';
+        let headerText = title || 'Notification';
+
+        if (type === 'success') {
+            borderLeftColor = '#3B6D11';
+            iconClass = 'ti-circle-check-filled';
+            iconColor = '#3B6D11';
+            headerText = title || 'Success';
+        } else if (type === 'error') {
+            borderLeftColor = '#A32D2D';
+            iconClass = 'ti-alert-circle-filled';
+            iconColor = '#A32D2D';
+            headerText = title || 'Error';
+        } else if (type === 'warning') {
+            borderLeftColor = '#854D0E';
+            iconClass = 'ti-alert-triangle-filled';
+            iconColor = '#854D0E';
+            headerText = title || 'Warning';
+        }
+
+        toast.style.borderLeft = `4px solid ${borderLeftColor}`;
+
+        let contentHtml = '';
+        if (typeof msg === 'object' && msg !== null) {
+            const company = msg.company || msg.company_name || 'Unknown';
+            const from = msg.from || msg.lead_email || '';
+            const snippet = msg.snippet || msg.body_preview || '';
+            contentHtml = `
                 <div>
                     <div style="font-size:13px;font-weight:600;color:#0C0C0C;">🔔 Client Reply from ${escapeHtml(company)}</div>
                     <div style="font-size:11px;color:#185FA5;margin-top:2px;">${escapeHtml(from)}</div>
                     <div style="font-size:11px;color:#6B6B66;margin-top:4px;">${escapeHtml(snippet.substring(0, 100))}...</div>
                 </div>
-                <button onclick="this.closest('.toast').remove()" style="background:none;border:none;color:#6B6B66;cursor:pointer;">
+            `;
+        } else {
+            contentHtml = `
+                <div style="display:flex;align-items:flex-start;gap:8px;">
+                    <i class="ti ${iconClass}" style="color:${iconColor};font-size:18px;margin-top:1px;"></i>
+                    <div>
+                        <div style="font-size:13px;font-weight:600;color:#0C0C0C;">${escapeHtml(headerText)}</div>
+                        <div style="font-size:12px;color:#6B6B66;margin-top:2px;line-height:1.4;">${escapeHtml(String(msg))}</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        toast.innerHTML = `
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                ${contentHtml}
+                <button onclick="this.closest('.toast').remove()" style="background:none;border:none;color:#6B6B66;cursor:pointer;padding:0;">
                     <i class="ti ti-x" style="font-size:14px;"></i>
                 </button>
             </div>
         `;
+
         container.appendChild(toast);
-        setTimeout(() => toast.remove(), 15000);
+        setTimeout(() => {
+            if (toast.parentNode) toast.remove();
+        }, 7000);
     }
 
     let countdownTimer = null;

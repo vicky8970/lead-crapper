@@ -43,6 +43,7 @@
 
   // Environment variables (secrets should be set via `wrangler secret put`)
   "vars": {
+    "GEMINI_API_KEY": "YOUR_GEMINI_API_KEY_HERE",
     "SMTP_HOST": "smtp.gmail.com",
     "SMTP_PORT": "587",
     "SMTP_USE_TLS": "true",
