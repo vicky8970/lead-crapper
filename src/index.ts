@@ -9,13 +9,16 @@ import { secureHeaders } from "hono/secure-headers";
 import type { Env } from "../env.d";
 import { FIELDNAMES } from "./types";
 import { sanitizeString, validateEmailStr, loadSettings, saveSettings } from "./utils";
-import { getAllLeads, searchLeads, getLeadMetrics, clearAllLeads, generateLeadsCSV, insertLead } from "./db";
+import { getAllLeads, searchLeads, getLeadMetrics, clearAllLeads, generateLeadsCSV, insertLead, saveConsultation } from "./db";
+import { sendConsultationNotification } from "./resend";
 import { scrapePipeline, runAutonomousScrapeJob } from "./scraper";
 import {
   getAgentStatus,
   getCampaigns,
   getNewReplies,
   manuallySendToLead,
+  generateOutreachEmail,
+  sendEmailSMTP,
 } from "./email-agent";
 import { handleScheduled } from "./scheduled";
 
@@ -97,6 +100,53 @@ app.get("/api/leads", async (c) => {
   const query = sanitizeString(c.req.query("q"), 100);
   const leads = query ? await searchLeads(c.env.DB, query) : await getAllLeads(c.env.DB);
   return c.json({ count: leads.length, leads });
+});
+
+// ─── Consultation Booking Endpoint ──────────────────────────────────────────
+
+app.post("/api/consultation", async (c) => {
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ status: "error", message: "Invalid JSON payload" }, 400);
+  }
+
+  const name = sanitizeString(body.name || "", 100);
+  const whatsapp = sanitizeString(body.whatsapp || "", 50);
+
+  if (!name || !whatsapp) {
+    return c.json(
+      { status: "error", message: "Both Name and WhatsApp number are required." },
+      400
+    );
+  }
+
+  try {
+    // 1. Save to D1 database (both consultations table and leads table)
+    const dbResult = await saveConsultation(c.env.DB, name, whatsapp);
+
+    // 2. Dispatch email notification to personal email via Resend
+    let emailResult = { success: false };
+    try {
+      emailResult = await sendConsultationNotification(c.env, { name, whatsapp });
+    } catch (emailErr) {
+      console.error("[Consultation Notification Email Error]", emailErr);
+    }
+
+    return c.json({
+      status: "success",
+      message: "Consultation booked successfully. Notification dispatched.",
+      id: dbResult.id,
+      email_sent: emailResult.success,
+    });
+  } catch (err: any) {
+    console.error("[Consultation Booking Error]", err);
+    return c.json(
+      { status: "error", message: err?.message || "Failed to save consultation" },
+      500
+    );
+  }
 });
 
 
@@ -207,6 +257,38 @@ app.post("/api/email/send-now", async (c) => {
 
   const result = await manuallySendToLead(c.env, leadEmail);
   return c.json(result);
+});
+
+app.post("/api/email/test-send", async (c) => {
+  let body: any = {};
+  try {
+    body = await c.req.json();
+  } catch {}
+  const targetEmail = sanitizeString(body.to || c.env.NOTIFY_EMAIL || "vicky04804@gmail.com", 150);
+  if (!targetEmail || !validateEmailStr(targetEmail)) {
+    return c.json({ error: "Valid recipient email is required" }, 400);
+  }
+
+  const textBody = generateOutreachEmail({
+    contact_name: body.contact_name || "Vicky",
+    company_name: body.company_name || "your company",
+  });
+
+  const subject = (c.env.EMAIL_SUBJECT || "Quick question about {company_name}").replace(
+    "{company_name}",
+    body.company_name || "your company"
+  );
+
+  const domain = (c.env.RESEND_FROM_EMAIL || "reply@zuxxis.in").split("@")[1] || "zuxxis.in";
+  const msgId = `<test.${Date.now()}@${domain}>`;
+
+  const success = await sendEmailSMTP(c.env, targetEmail, subject, textBody, msgId);
+  return c.json({
+    success,
+    recipient: targetEmail,
+    subject,
+    message: success ? `Test email sent successfully to ${targetEmail}` : "Failed to send email"
+  });
 });
 
 app.post("/api/email/pause", async (c) => {

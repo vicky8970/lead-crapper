@@ -10,19 +10,19 @@
     {
       "binding": "DB",
       "database_name": "lead-scraper-db",
-      "database_id": "05f2653a-e724-4c7a-a19f-31837383faf6",
-      "preview_database_id": "05f2653a-e724-4c7a-a19f-31837383faf6"
+      "database_id": "77548f57-4374-4640-b163-d9685cce65ff",
+      "preview_database_id": "77548f57-4374-4640-b163-d9685cce65ff"
     }
   ],
 
-  // Cloudflare R2 Bucket for file exports (CSV/Excel)
-  "r2_buckets": [
-    {
-      "binding": "LEADS_BUCKET",
-      "bucket_name": "lead-scraper-exports",
-      "preview_bucket_name": "lead-scraper-exports"
-    }
-  ],
+  // Cloudflare R2 Bucket for file exports (CSV/Excel) - uncomment if R2 is enabled on account
+  // "r2_buckets": [
+  //   {
+  //     "binding": "LEADS_BUCKET",
+  //     "bucket_name": "lead-scraper-exports",
+  //     "preview_bucket_name": "lead-scraper-exports"
+  //   }
+  // ],
 
   // Browser Rendering API (Uncomment when deploying live to Cloudflare with `wrangler deploy`)
   // "browser": {
@@ -43,12 +43,10 @@
 
   // Environment variables (secrets should be set via `wrangler secret put`)
   "vars": {
-    "GEMINI_API_KEY": "YOUR_GEMINI_API_KEY_HERE",
-    "SMTP_HOST": "smtp.gmail.com",
-    "SMTP_PORT": "587",
-    "SMTP_USE_TLS": "true",
-    "IMAP_HOST": "imap.gmail.com",
-    "IMAP_PORT": "993",
+    "GEMINI_API_KEY": "AQ.Ab8RN6IhGwiak2TnYZkgVmqWvaUvvbk8LKrfaIpEBtvwoS9RIw",
+    "HUNTER_API_KEY": "8438576bc0a9753e2a38b25c158c70b929439602",
+    "RESEND_API_KEY": "re_e42zAwjS_82FJGhtGv991pGWAJFCu4YPD",
+    "RESEND_FROM_EMAIL": "reply@zuxxis.in",
     "NOTIFY_EMAIL": "vicky04804@gmail.com",
     "EMAIL_SEND_DELAY": "300",
     "EMAIL_SCAN_INTERVAL": "300",

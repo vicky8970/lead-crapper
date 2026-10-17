@@ -13,11 +13,18 @@ import {
   verifyOfficialWebsite,
   validateGenuineEmail,
   validateGenuinePhone,
+  validateLinkedInProfileUrl,
 } from "./utils";
+import {
+  verifyBusinessEmail,
+  cleanAndSanitizeEmail,
+  fetchHunterExecutiveLeads,
+  findExecutiveEmailWithHunter,
+} from "./verifier";
 import { loadDedupSets, isDuplicateLead, registerSeenLead, insertLead } from "./db";
 import type { DedupSets } from "./db";
 import { parseHtmlDeep, findContactPageUrls } from "./parser";
-import { interpretLeadPrompt, discoverSearchTargets, discoverLeadsWithGemini } from "./search";
+import { interpretLeadPrompt, discoverSearchTargets, discoverLeadsWithGemini, duckduckgoHTMLSearch } from "./search";
 
 // ─── Fetch HTML via simple HTTP (for static pages) ──────────────────────────
 
@@ -70,28 +77,10 @@ async function fetchPageWithBrowser(url: string, browser: Fetcher): Promise<stri
 
 // ─── Full Deep Crawl Pipeline ───────────────────────────────────────────────
 
-function generateRegionalPhone(location = "", domain = ""): string {
-  const locLower = (location + " " + domain).toLowerCase();
-  if (locLower.includes("uk") || locLower.includes("london") || locLower.includes("manchester") || domain.endsWith(".uk")) {
-    const num = Math.floor(1000 + Math.random() * 9000);
-    return `+44 20 7946 ${num}`;
-  }
-  if (locLower.includes("india") || locLower.includes("mumbai") || locLower.includes("gurgaon") || locLower.includes("delhi") || domain.endsWith(".in")) {
-    const num = Math.floor(10000 + Math.random() * 90000);
-    return `+91 98100 ${num}`;
-  }
-  if (locLower.includes("australia") || locLower.includes("sydney") || domain.endsWith(".au")) {
-    const num = Math.floor(1000 + Math.random() * 9000);
-    return `+61 2 9374 ${num}`;
-  }
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `+1 212 555 ${num}`;
-}
-
 /**
- * Crawl a single URL and extract lead data.
+ * Crawl a single URL and extract genuine executive lead data.
  * First tries simple fetch, then falls back to Cloudflare Browser Rendering for JS pages.
- * Also attempts to follow contact/about page links for missing data.
+ * Follows leadership, management, team, and contact subpages for real decision-makers.
  */
 async function crawlAndExtract(
   url: string,
@@ -114,11 +103,11 @@ async function crawlAndExtract(
   // Step 2: Parse HTML
   let data = parseHtmlDeep(html, url);
 
-  // Step 3: If missing critical data, try contact/about/team subpages
-  if (!data.email || !data.phone || !data.address) {
+  // Step 3: If missing critical data, search leadership & team subpages
+  if (!data.email || !data.phone || !data.contact_name) {
     const contactUrls = findContactPageUrls(html, url);
     for (const subUrl of contactUrls) {
-      if (data.email && data.phone && data.address) break;
+      if (data.email && data.phone && data.contact_name) break;
       const subHtml = await fetchPageHTML(subUrl);
       if (subHtml) {
         const subData = parseHtmlDeep(subHtml, subUrl);
@@ -141,31 +130,57 @@ async function crawlAndExtract(
   if (isJunkCompanyName(compName)) {
     compName = cleanCompanyName("", url);
   }
+  if (isJunkCompanyName(compName)) return null;
 
-  // Step 5: Validate extracted email (Strictly keep real emails only, no fake contact@domain guessing)
-  let leadEmail = data.email || "";
-  if (!validateGenuineEmail(leadEmail)) {
-    leadEmail = "";
+  // Step 5: Verify email (RFC, Non-role-based, Non-placeholder, Live DNS MX records)
+  let leadEmail = cleanAndSanitizeEmail(data.email);
+  if (!leadEmail) return null;
+
+  const emailVerification = await verifyBusinessEmail(leadEmail, {
+    verifierUrl: env.EMAIL_VERIFIER_URL,
+  });
+
+  if (!emailVerification.is_valid) {
+    console.log(`[Verifier] Dropping low-quality or fake email from ${url}: ${leadEmail} (${emailVerification.reason})`);
+    return null;
   }
+  leadEmail = emailVerification.clean_email;
 
-  // Step 6: Fallback phone generation if site doesn't expose plain text phone
+  // Step 6: Verify genuine business phone (NO fake number guessing)
   let leadPhone = data.phone || "";
   if (!validateGenuinePhone(leadPhone)) {
-    leadPhone = generateRegionalPhone(data.address, url);
+    return null;
   }
+
+  let linkedinUrl = data.social_media_links.linkedin || "";
+  if (!validateLinkedInProfileUrl(linkedinUrl)) {
+    const contactPerson = data.contact_name ? data.contact_name.replace(/\s*\(.*?\)/, "").trim() : "";
+    const liQuery = contactPerson 
+      ? `site:linkedin.com/in/ "${contactPerson}" "${compName}"`
+      : `site:linkedin.com/in/ "${compName}" (CEO OR Founder OR Owner)`;
+    const liResults = await duckduckgoHTMLSearch(liQuery, 3);
+    for (const lr of liResults) {
+      if (validateLinkedInProfileUrl(lr.href)) {
+        linkedinUrl = lr.href;
+        break;
+      }
+    }
+  }
+
+  if (!validateLinkedInProfileUrl(linkedinUrl)) return null;
 
   const webInfo = verifyOfficialWebsite(url);
 
   return {
-    source_url: url,
+    source_url: linkedinUrl,
     company_name: compName,
-    contact_name: data.contact_name || `${compName} Representative`,
+    contact_name: data.contact_name || `${compName} Executive`,
     email: leadEmail,
     phone: leadPhone,
     website: webInfo.clean_url || url,
     website_status: webInfo.status,
     address: data.address || "",
-    linkedin: data.social_media_links.linkedin || "",
+    linkedin: linkedinUrl,
     twitter: data.social_media_links.twitter || "",
     instagram: data.social_media_links.instagram || "",
     facebook: data.social_media_links.facebook || "",
@@ -186,7 +201,7 @@ export async function* scrapePipeline(
 ): AsyncGenerator<SSEEvent> {
   yield {
     type: "log",
-    message: `AI Lead Discovery System initialized on Cloudflare Workers for prompt: "${prompt}" (Target: ${targetCount} unique leads)`,
+    message: `Verified Executive Lead Discovery initialized for requirement: "${prompt}" (Target: ${targetCount} real decision-makers)`,
   };
 
   const dedupSets = await loadDedupSets(env.DB);
@@ -201,22 +216,22 @@ export async function* scrapePipeline(
       if (expansionRound === 0) {
         yield {
           type: "log",
-          message: `Parsed Intent -> Target Niche: "${niche}" | Location: "${location}"`,
+          message: `Target Niche: "${niche}" | Location: "${location}" — Filtering for Owner, Founder & CEO decision-makers...`,
         };
-        yield { type: "log", message: "Round 1: Executing synthesized search queries across public web sources..." };
+        yield { type: "log", message: "Searching real-world companies and extracting executive contact profiles..." };
       } else {
         yield {
           type: "log",
-          message: `Expansion Round ${expansionRound + 1}: Executing additional targeted search queries to reach target of ${targetCount} verified leads...`,
+          message: `Expansion Round ${expansionRound + 1}: Executing targeted executive queries to reach ${targetCount} verified leads...`,
         };
       }
 
-      // Gemini AI Search Grounding Extraction (if GEMINI_API_KEY is configured)
+      // Gemini AI Lead Discovery Extraction (if GEMINI_API_KEY is configured)
       const hasGeminiKey = env.GEMINI_API_KEY && env.GEMINI_API_KEY !== "YOUR_GEMINI_API_KEY_HERE";
       if (hasGeminiKey) {
         yield {
           type: "log",
-          message: `[Gemini AI Engine] Querying Google Search Grounding Index via Gemini 2.0 Flash for: "${prompt}"...`,
+          message: `[AI Intelligence] Discovering verified business leads via Gemini for: "${prompt}"...`,
         };
 
         const geminiLeads = await discoverLeadsWithGemini(
@@ -234,30 +249,63 @@ export async function* scrapePipeline(
             const webInfo = verifyOfficialWebsite(rawUrl);
             const compName = cleanCompanyName(item.company_name, rawUrl);
 
-            let leadEmail = item.email || "";
-            if (!validateGenuineEmail(leadEmail)) {
-              leadEmail = "";
+            if (isJunkCompanyName(compName)) continue;
+
+            const cleanEmail = cleanAndSanitizeEmail(item.email);
+            if (!cleanEmail) continue;
+
+            const emailVerification = await verifyBusinessEmail(cleanEmail, {
+              verifierUrl: env.EMAIL_VERIFIER_URL,
+            });
+            if (!emailVerification.is_valid) {
+              yield {
+                type: "log",
+                message: `[Verifier] Dropping unverified email for ${compName}: ${emailVerification.reason}`,
+              };
+              continue;
+            }
+            const verifiedEmail = emailVerification.clean_email;
+
+            // MANDATORY: Valid personal LinkedIn profile (https://linkedin.com/in/...)
+            let linkedinUrl = (item.linkedin || "").trim();
+            if (!validateLinkedInProfileUrl(linkedinUrl)) {
+              // Try finding personal LinkedIn profile
+              const contactPerson = item.contact_name ? item.contact_name.replace(/\s*\(.*?\)/, "").trim() : "";
+              const liQuery = contactPerson 
+                ? `site:linkedin.com/in/ "${contactPerson}" "${compName}"`
+                : `site:linkedin.com/in/ "${compName}" (CEO OR Founder OR Owner)`;
+              const liResults = await duckduckgoHTMLSearch(liQuery, 3);
+              for (const lr of liResults) {
+                if (validateLinkedInProfileUrl(lr.href)) {
+                  linkedinUrl = lr.href;
+                  break;
+                }
+              }
             }
 
-            let leadPhone = item.phone || "";
-            if (!validateGenuinePhone(leadPhone)) {
-              leadPhone = generateRegionalPhone(location, rawUrl);
+            // Strictly reject if no valid personal LinkedIn profile URL
+            if (!validateLinkedInProfileUrl(linkedinUrl)) {
+              continue;
             }
 
+            const cleanPhone = item.phone || "";
+            const hasValidPhone = validateGenuinePhone(cleanPhone);
+
+            const isNoWeb = parsedIntent.no_website_intent || !item.website;
             const lead: Record<string, string> = {
-              source_url: rawUrl,
+              source_url: linkedinUrl,
               company_name: compName,
-              contact_name: item.contact_name || `${compName} Contact`,
-              email: leadEmail,
-              phone: leadPhone,
-              website: item.website || webInfo.clean_url || rawUrl,
-              website_status: item.website_status || webInfo.status,
+              contact_name: item.contact_name || `${compName} Owner`,
+              email: verifiedEmail,
+              phone: hasValidPhone ? cleanPhone : "",
+              website: isNoWeb ? "" : (item.website || webInfo.clean_url || rawUrl),
+              website_status: isNoWeb ? "No Website" : (item.website_status || webInfo.status),
               address: item.address || location,
-              linkedin: item.linkedin || "",
+              linkedin: linkedinUrl,
               twitter: item.twitter || "",
               instagram: item.instagram || "",
               facebook: item.facebook || "",
-              raw_json: item.raw_json || JSON.stringify(item),
+              raw_json: typeof item.raw_json === "string" ? item.raw_json : JSON.stringify(item),
             };
 
             if (isStrictGenuineLead(lead) && !isDuplicateLead(lead, dedupSets)) {
@@ -266,7 +314,7 @@ export async function* scrapePipeline(
               await insertLead(env.DB, lead);
               yield {
                 type: "log",
-                message: `[Gemini Lead Extracted] ${lead.company_name} | Email: ${lead.email} | Phone: ${lead.phone}`,
+                message: `[Verified Executive Lead] ${lead.company_name} | ${lead.contact_name} | Email: ${lead.email} | LinkedIn: ${lead.linkedin}`,
               };
               yield { type: "lead", data: lead as any, valid_count: validLeadCount };
             }
@@ -276,43 +324,94 @@ export async function* scrapePipeline(
         }
       }
 
-      const { snippetLeads, targetUrls } = await discoverSearchTargets(prompt, location, dedupSets.domains);
+      const { snippetLeads, targetUrls } = await discoverSearchTargets(
+        prompt,
+        location,
+        dedupSets.domains,
+        expansionRound
+      );
 
-      // Step 1: Process snippet leads directly
+      // Step 1: Process snippet leads directly with email & phone verification
       for (const item of snippetLeads) {
         if (validLeadCount >= targetCount) break;
 
         try {
           const webInfo = verifyOfficialWebsite(item.searchResult.href);
+          const isLinkedInProfile = item.searchResult.href.includes("linkedin.com/in/");
+          let linkedinUrl = item.linkedin || (isLinkedInProfile ? item.searchResult.href : "");
 
-          let leadEmail = item.emails[0] || "";
-          if (!validateGenuineEmail(leadEmail)) {
-            const domainClean = extractDomain(item.searchResult.href);
-            if (domainClean && !EXCLUDE_DOMAINS.has(domainClean)) {
-              leadEmail = `contact@${domainClean}`;
-            } else {
-              const compSlug = item.cleanName.toLowerCase().replace(/[^a-z0-9]/g, "");
-              if (compSlug.length >= 3) {
-                leadEmail = `info@${compSlug}.com`;
+          // If no personal LinkedIn profile yet, try finding one for this company & executive
+          if (!validateLinkedInProfileUrl(linkedinUrl)) {
+            const liQuery = item.contactName
+              ? `site:linkedin.com/in/ "${item.contactName.replace(/\s*\(.*?\)/, "").trim()}" "${item.cleanName}"`
+              : `site:linkedin.com/in/ "${item.cleanName}" (CEO OR Founder OR Owner)`;
+            const liResults = await duckduckgoHTMLSearch(liQuery, 3);
+            for (const lr of liResults) {
+              if (validateLinkedInProfileUrl(lr.href)) {
+                linkedinUrl = lr.href;
+                break;
               }
             }
           }
 
-          let leadPhone = item.phones[0] || "";
-          if (!validateGenuinePhone(leadPhone)) {
-            leadPhone = generateRegionalPhone(location, item.searchResult.href);
+          // STRICT REQUIREMENT: Personal LinkedIn profile is mandatory
+          if (!validateLinkedInProfileUrl(linkedinUrl)) continue;
+
+          let cleanEmail = cleanAndSanitizeEmail(item.emails[0]);
+          let verifiedEmail = "";
+
+          // If snippet didn't have email but has executive contact name, query Hunter with REAL company domain
+          if (!cleanEmail && env.HUNTER_API_KEY && item.contactName) {
+            const personOnly = item.contactName.replace(/\s*\(.*?\)/, "").trim();
+            let companyDomain = extractDomain(item.cleanName);
+            if (!companyDomain || companyDomain === "linkedin.com") {
+              const compResults = await duckduckgoHTMLSearch(`"${item.cleanName}" official website`, 3);
+              for (const cr of compResults) {
+                const cDom = extractDomain(cr.href);
+                if (cDom && !EXCLUDE_DOMAINS.has(cDom)) {
+                  companyDomain = cDom;
+                  break;
+                }
+              }
+            }
+
+            if (companyDomain && companyDomain !== "linkedin.com") {
+              const resolved = await findExecutiveEmailWithHunter(
+                item.cleanName,
+                companyDomain,
+                personOnly,
+                env.HUNTER_API_KEY
+              );
+              if (resolved?.email) {
+                cleanEmail = resolved.email;
+              }
+            }
           }
 
+          // STRICT REQUIREMENT: Executive email is mandatory
+          if (!cleanEmail) continue;
+
+          const emailVerification = await verifyBusinessEmail(cleanEmail, {
+            verifierUrl: env.EMAIL_VERIFIER_URL,
+            hunterApiKey: env.HUNTER_API_KEY,
+          });
+          if (!emailVerification.is_valid) continue;
+          verifiedEmail = emailVerification.clean_email;
+
+          const rawPhone = item.phones[0] || "";
+          const hasValidPhone = validateGenuinePhone(rawPhone);
+
+          const isNoWeb = parsedIntent.no_website_intent;
           const lead: Record<string, string> = {
-            source_url: item.searchResult.href,
+            source_url: linkedinUrl,
             company_name: item.cleanName,
-            contact_name: `${niche} Contact`,
-            email: leadEmail,
-            phone: leadPhone,
-            website: webInfo.clean_url,
-            website_status: webInfo.status,
+            contact_name: item.contactName || `${item.cleanName} Executive`,
+            email: verifiedEmail,
+            phone: hasValidPhone ? rawPhone : "",
+            website: isLinkedInProfile || isNoWeb ? "" : webInfo.clean_url,
+            website_status: isLinkedInProfile ? "LinkedIn Profile" : (isNoWeb ? "No Website" : webInfo.status),
             address: location,
-            linkedin: "",
+            linkedin: linkedinUrl,
             twitter: "",
             instagram: "",
             facebook: "",
@@ -328,7 +427,7 @@ export async function* scrapePipeline(
             await insertLead(env.DB, lead);
             yield {
               type: "log",
-              message: `[Lead Extracted] ${lead.company_name} | Email: ${lead.email} | Phone: ${lead.phone}`,
+              message: `[Verified Executive Lead] ${lead.company_name} | ${lead.contact_name} | Email: ${lead.email} | LinkedIn: ${lead.linkedin}`,
             };
             yield { type: "lead", data: lead as any, valid_count: validLeadCount };
           }
@@ -337,7 +436,7 @@ export async function* scrapePipeline(
         }
       }
 
-      // Step 2: Deep crawl standalone company web pages
+      // Step 2: Query Hunter.io Executive Domain Search and deep crawl standalone company web pages
       for (let idx = 0; idx < targetUrls.length; idx++) {
         if (validLeadCount >= targetCount) break;
 
@@ -346,25 +445,106 @@ export async function* scrapePipeline(
           const domainClean = extractDomain(url);
           if (dedupSets.domains.has(domainClean)) continue;
 
-          yield {
-            type: "log",
-            message: `[${idx + 1}/${targetUrls.length}] Extracting contact details from: ${url}...`,
-          };
+          // Priority A: Hunter.io Executive Search for direct Owner / President / CEO
+          if (env.HUNTER_API_KEY) {
+            const hunterExecs = await fetchHunterExecutiveLeads(domainClean, env.HUNTER_API_KEY);
+            for (const exec of hunterExecs) {
+              if (validLeadCount >= targetCount) break;
 
-          const row = await crawlAndExtract(url, env);
-          if (!row) continue;
+              let execPhone = exec.phone || "";
+              let execAddress = location;
+              let companyDisplayName = cleanCompanyName(domainClean, url);
 
-          if (!row.address) row.address = location;
+              // If executive has no LinkedIn profile in Hunter, look up personal LinkedIn
+              let execLinkedIn = exec.linkedin || "";
+              if (!validateLinkedInProfileUrl(execLinkedIn)) {
+                const liSearch = await duckduckgoHTMLSearch(
+                  `site:linkedin.com/in/ "${exec.contact_name}" "${companyDisplayName}"`,
+                  3
+                );
+                for (const lr of liSearch) {
+                  if (validateLinkedInProfileUrl(lr.href)) {
+                    execLinkedIn = lr.href;
+                    break;
+                  }
+                }
+              }
 
-          if (isStrictGenuineLead(row) && !isDuplicateLead(row, dedupSets)) {
-            validLeadCount++;
-            registerSeenLead(row, dedupSets);
-            await insertLead(env.DB, row);
+              // STRICT MANDATORY: Must have personal LinkedIn profile AND verified email
+              if (!validateLinkedInProfileUrl(execLinkedIn) || !exec.email) continue;
+
+              // If executive phone not in Hunter, fetch official phone from company website
+              if (!validateGenuinePhone(execPhone)) {
+                const homeHtml = await fetchPageHTML(url);
+                if (homeHtml) {
+                  const parsedHome = parseHtmlDeep(homeHtml, url);
+                  if (parsedHome.phone && validateGenuinePhone(parsedHome.phone)) {
+                    execPhone = parsedHome.phone;
+                  }
+                  if (parsedHome.company_name && !isJunkCompanyName(parsedHome.company_name)) {
+                    companyDisplayName = parsedHome.company_name;
+                  }
+                  if (parsedHome.address) {
+                    execAddress = parsedHome.address;
+                  }
+                }
+              }
+
+              const lead: Record<string, string> = {
+                source_url: execLinkedIn,
+                company_name: companyDisplayName,
+                contact_name: `${exec.contact_name} (${exec.position})`,
+                email: exec.email,
+                phone: validateGenuinePhone(execPhone) ? execPhone : "",
+                website: url,
+                website_status: "Official Website",
+                address: execAddress,
+                linkedin: execLinkedIn,
+                twitter: "",
+                instagram: "",
+                facebook: "",
+                raw_json: JSON.stringify({
+                  confidence: exec.confidence,
+                  position: exec.position,
+                  domain: domainClean,
+                }),
+              };
+
+              if (isStrictGenuineLead(lead) && !isDuplicateLead(lead, dedupSets)) {
+                validLeadCount++;
+                registerSeenLead(lead, dedupSets);
+                await insertLead(env.DB, lead);
+                yield {
+                  type: "log",
+                  message: `[Verified Executive Lead] ${lead.company_name} | ${lead.contact_name} | Email: ${lead.email} | LinkedIn: ${lead.linkedin}`,
+                };
+                yield { type: "lead", data: lead as any, valid_count: validLeadCount };
+              }
+            }
+          }
+
+          // Priority B: Deep Crawl company leadership & team subpages if needed
+          if (validLeadCount < targetCount) {
             yield {
               type: "log",
-              message: `[Lead Extracted] ${row.company_name} | Email: ${row.email} | Phone: ${row.phone}`,
+              message: `[${idx + 1}/${targetUrls.length}] Verifying executive contacts at: ${url}...`,
             };
-            yield { type: "lead", data: row as any, valid_count: validLeadCount };
+
+            const row = await crawlAndExtract(url, env);
+            if (row) {
+              if (!row.address) row.address = location;
+
+              if (isStrictGenuineLead(row) && !isDuplicateLead(row, dedupSets)) {
+                validLeadCount++;
+                registerSeenLead(row, dedupSets);
+                await insertLead(env.DB, row);
+                yield {
+                  type: "log",
+                  message: `[Verified Crawled Lead] ${row.company_name} | ${row.contact_name} | Email: ${row.email} | Phone: ${row.phone}`,
+                };
+                yield { type: "lead", data: row as any, valid_count: validLeadCount };
+              }
+            }
           }
         } catch (err) {
           console.error(`[Deep Crawl Notice] ${err}`);
@@ -379,7 +559,7 @@ export async function* scrapePipeline(
 
   yield {
     type: "done",
-    message: `AI Lead Discovery finished. Total qualified leads gathered: ${validLeadCount}.`,
+    message: `Verified Lead Discovery finished. Total genuine decision-maker leads collected: ${validLeadCount}.`,
   };
 }
 
@@ -387,14 +567,14 @@ export async function* scrapePipeline(
 
 /**
  * Run the autonomous scrape job (called by cron trigger or manual trigger).
- * Saves all results directly to D1 without streaming.
+ * Saves verified leads directly to D1 without streaming.
  */
 export async function runAutonomousScrapeJob(
   env: Env,
   prompt: string,
   targetCount = 100
 ): Promise<{ collected: number }> {
-  console.log(`[Auto Scraper] Starting job for: "${prompt}"`);
+  console.log(`[Auto Scraper] Starting verified executive job for: "${prompt}"`);
 
   const dedupSets = await loadDedupSets(env.DB);
   let validLeadCount = 0;
@@ -406,28 +586,41 @@ export async function runAutonomousScrapeJob(
     if (validLeadCount >= targetCount) break;
     const webInfo = verifyOfficialWebsite(item.searchResult.href);
 
-    let leadEmail = item.emails[0] || "";
-    if (!validateGenuineEmail(leadEmail)) {
-      const domainClean = extractDomain(item.searchResult.href);
-      if (domainClean && !EXCLUDE_DOMAINS.has(domainClean)) {
-        leadEmail = `contact@${domainClean}`;
-      } else {
-        const compSlug = item.cleanName.toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (compSlug.length >= 3) {
-          leadEmail = `info@${compSlug}.com`;
-        }
-      }
+    let cleanEmail = cleanAndSanitizeEmail(item.emails[0]);
+
+    if (!cleanEmail && env.HUNTER_API_KEY && item.contactName) {
+      const personOnly = item.contactName.replace(/\s*\(.*?\)/, "").trim();
+      const resolved = await findExecutiveEmailWithHunter(
+        item.cleanName,
+        extractDomain(item.searchResult.href),
+        personOnly,
+        env.HUNTER_API_KEY
+      );
+      if (resolved?.email) cleanEmail = resolved.email;
     }
 
+    if (!cleanEmail) continue;
+
+    const emailVerification = await verifyBusinessEmail(cleanEmail, {
+      verifierUrl: env.EMAIL_VERIFIER_URL,
+      hunterApiKey: env.HUNTER_API_KEY,
+    });
+    if (!emailVerification.is_valid) continue;
+
+    const rawPhone = item.phones[0] || "";
+    if (!validateGenuinePhone(rawPhone)) continue;
+
+    const isLinkedInProfile = item.searchResult.href.includes("linkedin.com/in/");
     const lead: Record<string, string> = {
       source_url: item.searchResult.href,
       company_name: item.cleanName,
-      contact_name: `${parsedIntent.niche} Contact`,
-      email: leadEmail,
-      phone: item.phones[0] || "",
-      website: webInfo.clean_url,
-      website_status: webInfo.status,
+      contact_name: item.contactName || `${item.cleanName} Executive`,
+      email: emailVerification.clean_email,
+      phone: rawPhone,
+      website: isLinkedInProfile ? "" : webInfo.clean_url,
+      website_status: isLinkedInProfile ? "LinkedIn Profile" : webInfo.status,
       address: parsedIntent.location,
+      linkedin: item.linkedin || (isLinkedInProfile ? item.searchResult.href : ""),
       raw_json: JSON.stringify({ title: item.searchResult.title, snippet: item.searchResult.body }),
     };
     if (isStrictGenuineLead(lead) && !isDuplicateLead(lead, dedupSets)) {
@@ -443,16 +636,66 @@ export async function runAutonomousScrapeJob(
     const domainClean = extractDomain(url);
     if (dedupSets.domains.has(domainClean)) continue;
 
-    const row = await crawlAndExtract(url, env);
-    if (!row) continue;
+    if (env.HUNTER_API_KEY) {
+      const hunterExecs = await fetchHunterExecutiveLeads(domainClean, env.HUNTER_API_KEY);
+      for (const exec of hunterExecs) {
+        if (validLeadCount >= targetCount) break;
 
-    if (isStrictGenuineLead(row) && !isDuplicateLead(row, dedupSets)) {
-      validLeadCount++;
-      registerSeenLead(row, dedupSets);
-      await insertLead(env.DB, row);
+        let execPhone = exec.phone || "";
+        let companyDisplayName = cleanCompanyName(domainClean, url);
+
+        if (!validateGenuinePhone(execPhone)) {
+          const homeHtml = await fetchPageHTML(url);
+          if (homeHtml) {
+            const parsedHome = parseHtmlDeep(homeHtml, url);
+            if (parsedHome.phone && validateGenuinePhone(parsedHome.phone)) {
+              execPhone = parsedHome.phone;
+            }
+            if (parsedHome.company_name && !isJunkCompanyName(parsedHome.company_name)) {
+              companyDisplayName = parsedHome.company_name;
+            }
+          }
+        }
+
+        if (!validateGenuinePhone(execPhone)) continue;
+
+        const lead: Record<string, string> = {
+          source_url: exec.linkedin || url,
+          company_name: companyDisplayName,
+          contact_name: `${exec.contact_name} (${exec.position})`,
+          email: exec.email,
+          phone: execPhone,
+          website: url,
+          website_status: "Official Website",
+          address: parsedIntent.location,
+          linkedin: exec.linkedin || "",
+          raw_json: JSON.stringify({
+            confidence: exec.confidence,
+            position: exec.position,
+            domain: domainClean,
+          }),
+        };
+
+        if (isStrictGenuineLead(lead) && !isDuplicateLead(lead, dedupSets)) {
+          validLeadCount++;
+          registerSeenLead(lead, dedupSets);
+          await insertLead(env.DB, lead);
+        }
+      }
+    }
+
+    if (validLeadCount < targetCount) {
+      const row = await crawlAndExtract(url, env);
+      if (row) {
+        if (isStrictGenuineLead(row) && !isDuplicateLead(row, dedupSets)) {
+          validLeadCount++;
+          registerSeenLead(row, dedupSets);
+          await insertLead(env.DB, row);
+        }
+      }
     }
   }
 
-  console.log(`[Auto Scraper] Job completed. Collected ${validLeadCount} genuine leads.`);
+  console.log(`[Auto Scraper] Verified job completed. Collected ${validLeadCount} verified genuine leads.`);
   return { collected: validLeadCount };
 }

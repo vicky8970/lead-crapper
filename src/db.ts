@@ -267,3 +267,60 @@ export async function generateLeadsCSV(db: D1Database): Promise<string> {
   );
   return [header, ...rows].join("\n");
 }
+
+// ─── Consultation Operations ───────────────────────────────────────────────
+
+/**
+ * Save a consultation form submission into D1 database.
+ * Maps client name and WhatsApp number into both consultations and leads tables.
+ */
+export async function saveConsultation(
+  db: D1Database,
+  name: string,
+  whatsapp: string
+): Promise<{ id?: number; success: boolean }> {
+  try {
+    const cleanName = name.trim();
+    const cleanPhone = whatsapp.trim();
+    const rawJson = JSON.stringify({
+      name: cleanName,
+      whatsapp: cleanPhone,
+      source: "Book Free Consultation Form",
+      channel: "WhatsApp",
+      created_at: new Date().toISOString(),
+    });
+
+    // 1. Insert into consultations table
+    const consultRes = await db
+      .prepare(
+        "INSERT INTO consultations (name, whatsapp, status, notes) VALUES (?, ?, 'pending', ?)"
+      )
+      .bind(cleanName, cleanPhone, "Booked via Email/Web Template")
+      .run();
+
+    // 2. Also map into leads table so it displays in the main dashboard table
+    const companyTitle = `${cleanName} (Consultation Booking)`;
+    await db
+      .prepare(
+        `INSERT INTO leads (
+          source_url, company_name, contact_name, phone, website_status, score, source_prompt, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        "Consultation Form",
+        companyTitle,
+        cleanName,
+        cleanPhone,
+        "Consultation Prospect",
+        100,
+        "Direct Booking via email_template.html",
+        rawJson
+      )
+      .run();
+
+    return { success: true, id: consultRes.meta?.last_row_id };
+  } catch (err) {
+    console.error("[D1 Save Consultation Error]", err);
+    throw err;
+  }
+}

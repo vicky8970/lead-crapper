@@ -92,18 +92,38 @@ const TECH_GIANTS = new Set([
   "quora", "reddit", "medium", "linkedin", "glassdoor", "dnb", "tracxn",
   "timeanddate", "24timezones", "timeandcalendars", "clock.zone", "timezone",
   "worldtimebuddy", "calendar", "wiktionary", "dictionary", "archive.org",
+  "makeuseof", "technobezz", "geek rewind", "geekrewind", "signalhire", "rocketreach",
+  "zoominfo", "lusha", "the pioneer woman", "betty crocker", "seattle humane",
+  "hearst", "zhihu", "baidu", "free press journal", "dainik bhaskar", "bhaskar",
 ]);
 
 /**
- * Check if a company name is junk/invalid or a tech giant platform.
+ * Check if a company name is junk/invalid, a platform, or an excluded blog/aggregator.
  */
 export function isJunkCompanyName(name: string | undefined | null): boolean {
-  if (!name || name.length < 3 || name.length > 65) return true;
+  if (!name || name.length < 2 || name.length > 70) return true;
   const nameLower = name.toLowerCase().trim();
+
+  // Reject platforms and scrapers
   if (TECH_GIANTS.has(nameLower)) return true;
   for (const tg of TECH_GIANTS) {
     if (nameLower === tg || nameLower.startsWith(`${tg} `) || nameLower.endsWith(` ${tg}`)) return true;
   }
+
+  // Reject generic search snippet titles and platform footprints
+  if (/(\bemail\s*(&|and)\s*phone\s*number\b|\bcontact\s*us\b|\bwebsite\s*design\s*company\b|\btop\s*\d+\b|\breviews\b)/i.test(nameLower)) {
+    return true;
+  }
+
+  if (/(signalhire|rocketreach|zoominfo|lusha|makeuseof|technobezz|betty\s*crocker|the\s*pioneer\s*woman|scholarship|rfam|database|eleven\s*forum|forum|clutch|dictionary|definition|cambridge|merriam)/i.test(nameLower)) {
+    return true;
+  }
+
+  // Reject generic dictionary words or roles treated as companies
+  if (["owner", "president", "ceo", "founder", "scholarship", "database", "english", "real", "home", "contact"].includes(nameLower)) {
+    return true;
+  }
+
   for (const pat of LISTICLE_INVALID_PATTERNS) {
     if (pat.test(name)) return true;
   }
@@ -124,6 +144,12 @@ export function cleanCompanyName(
 
   if (rawTitle) {
     let clean = rawTitle.trim();
+
+    // Strip scraper platform patterns e.g. "Tomaso Rodriguez's email & phone number - SignalHire"
+    clean = clean.replace(/^.*?'s\s+(email|phone|contact).*?[-|:]\s*/gi, "");
+    clean = clean.replace(/(\||-|:)\s*(signalhire|rocketreach|zoominfo|lusha|makeuseof|technobezz|justdial|sulekha|yellowpages|linkedin).*$/gi, "");
+    clean = clean.replace(/^contact\s+us\s*[-|:]\s*/gi, "");
+
     // Split branding segment e.g. "Title - BrandName" or "Title | BrandName"
     const parts = clean.split(/\s+[-|:]\s+/);
     if (parts.length > 1) {
@@ -137,7 +163,7 @@ export function cleanCompanyName(
     }
     // Clean listicle numbers or generic prefixes
     clean = clean.replace(/^(top|best|\d+|\b\d+\s+top\b|\b\d+\s+best\b)\s*/gi, "").trim();
-    if (clean.length >= 3 && !isJunkCompanyName(clean)) return clean;
+    if (clean.length >= 2 && !isJunkCompanyName(clean)) return clean;
   }
 
   const domain = extractDomain(url);
@@ -148,109 +174,118 @@ export function cleanCompanyName(
 
 // ─── Lead Quality Validation ────────────────────────────────────────────────
 
-const EMAIL_REGEX_STRICT = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const FAKE_EMAIL_DOMAINS = new Set([
-  "example.com",
-  "domain.com",
-  "test.com",
-  "sentry.io",
-  "wix.com",
-  "shopify.com",
-  "wordpress.com",
-  "github.com",
-  "schema.org",
-  "w3.org",
-  "localhost",
-  "placeholder.com",
-  "email.com",
-  "sample.com",
-  "yourdomain.com",
-  "company.com",
-  "astra-ai.co",
-]);
-
-const FAKE_EMAIL_USERNAMES = new Set([
-  "privacy",
-  "noreply",
-  "no-reply",
-  "postmaster",
-  "webmaster",
-  "mailer-daemon",
-  "user",
-  "test",
-  "admin",
-]);
+import { isQuickValidBusinessEmail, cleanAndSanitizeEmail } from "./verifier";
 
 /**
- * Validate that an email is genuine and not a dummy/system email.
+ * Validate that an email is genuine, RFC compliant, non-role-based, and non-placeholder.
  */
 export function validateGenuineEmail(email: string | undefined | null): boolean {
   if (!email || typeof email !== "string") return false;
-  const clean = email.trim().toLowerCase();
-  if (!clean || clean === "-" || clean === "null" || clean === "undefined") return false;
-  if (!EMAIL_REGEX_STRICT.test(clean)) return false;
-
-  const [username, domain] = clean.split("@");
-  if (!username || !domain) return false;
-
-  if (domain.includes("sentry") || domain.includes("ingest") || domain.includes("wixpress") || domain.includes("example") || domain.includes("cbse")) return false;
-  if (FAKE_EMAIL_DOMAINS.has(domain)) return false;
-  if (FAKE_EMAIL_USERNAMES.has(username)) return false;
-
-  return true;
+  return isQuickValidBusinessEmail(email);
 }
 
 /**
- * Validate that a phone/mobile number is genuine (minimum 10 digits, valid formatting, no floating/version numbers).
+ * Validate that a phone/mobile number is genuine (minimum 7 to 15 digits, realistic formatting,
+ * rejects employee counts, CSS dimensions, year numbers, and dummy sequences).
  */
 export function validateGenuinePhone(phone: string | undefined | null): boolean {
   if (!phone || typeof phone !== "string") return false;
   const raw = phone.trim();
   if (!raw || raw === "-" || raw === "null" || raw === "undefined") return false;
 
+  // Reject strings containing newlines, CSS units, or timestamps
+  if (/[\r\n]|px|rem|em|\b(aug|sep|oct|nov|dec|jan|feb|mar|apr|may|jun|jul)\b/i.test(raw)) return false;
+
+  // Reject employee counts or ranges like 1000-5000, 50-100, 1000-2000
+  if (/^\s*\d{2,5}\s*[-–—]\s*\d{2,5}\s*$/.test(raw)) return false;
+
   // Reject version numbers like 2506.19065 or float numbers
-  if (/\d+\.\d{3,}/.test(raw)) return false;
+  if (/\d+\.\d{2,}/.test(raw)) return false;
 
   const digits = raw.replace(/\D/g, "");
 
-  // Must have 7 to 15 digits (standard E.164 mobile/landline range)
-  if (digits.length < 7 || digits.length > 15) return false;
+  // North American numbers (+1): must have 10 subscriber digits (total 11 with country code 1)
+  if (raw.startsWith("+1") || raw.startsWith("1-") || raw.startsWith("1.")) {
+    if (digits.length !== 11) return false;
+  }
 
-  // Reject fake sequences like 0000000000, 1111111111, 1234567890, 9876543210
-  if (/^(\d)\1{6,}$/.test(digits)) return false;
+  // Standard minimum digits across the world for a genuine direct telephone is 10 to 15 digits
+  if (digits.length < 10 || digits.length > 15) return false;
+
+  // Reject dummy round numbers like 12000000, 34560000, 10000000 (ending in 4+ zeros)
+  if (/\d+0000+$/.test(digits)) return false;
+
+  // Reject repetitive fake sequences like 0000000, 1111111, 1234567890
+  if (/^(\d)\1{5,}$/.test(digits)) return false;
   if (digits === "1234567890" || digits === "0123456789" || digits === "9876543210") return false;
 
-  // A genuine phone number should have at least 3 distinct digits
+  // Genuine phone numbers should have at least 4 distinct digits
   const distinctDigits = new Set(digits.split("")).size;
-  if (distinctDigits < 3) return false;
+  if (distinctDigits < 4) return false;
 
   return true;
 }
 
 /**
- * Strict genuine lead validation — STRICTLY REQUIRES BOTH genuine email AND genuine mobile/phone.
- * Rest of fields (address, socials) can be optional.
+ * Validate that a URL is a genuine personal executive LinkedIn profile.
+ * Format: https://www.linkedin.com/in/{username}
+ * Rejects company pages, directory searches, feed, and empty values.
+ */
+export function validateLinkedInProfileUrl(url: string | undefined | null): boolean {
+  if (!url || typeof url !== "string") return false;
+  const raw = url.trim();
+  if (!raw.includes("linkedin.com/in/")) return false;
+
+  // Must have a valid profile slug after /in/ with at least 2 chars
+  const match = raw.match(/https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/([a-zA-Z0-9_\-\.%]+)/i);
+  if (!match || !match[1]) return false;
+
+  const slug = match[1].toLowerCase().replace(/\/$/, "");
+  // Reject dummy or generic platform paths
+  const invalidSlugs = new Set(["in", "company", "feed", "jobs", "login", "signup", "search", "pulse", "posts", "groups"]);
+  if (invalidSlugs.has(slug) || slug.length < 2) return false;
+
+  return true;
+}
+
+/**
+ * Strict genuine executive lead validation — MANDATORY:
+ * 1. Must have a genuine, validated executive email (RFC, live MX records, non-role, non-junk).
+ * 2. Must have a genuine, validated personal executive LinkedIn profile URL (https://linkedin.com/in/...).
+ * 3. Company name must be valid and non-junk.
+ * 4. Email local-part must not simply mirror the company name (drops generic company@company.com).
  */
 export function isStrictGenuineLead(row: Record<string, string>): boolean {
   const compName = (row.company_name || "").trim();
   const email = (row.email || "").trim();
-  const phone = (row.phone || "").trim();
+  const linkedin = (row.linkedin || "").trim();
   const sourceUrl = row.source_url || "";
   const website = row.website || "";
 
   // 1. Company Name must be valid and non-junk
-  if (!compName || isJunkCompanyName(compName) || compName.length < 3) return false;
+  if (!compName || isJunkCompanyName(compName) || compName.length < 2) return false;
 
-  // 2. Domain check — reject search engines, social media, tech forums, support sites
+  // 2. Personal LinkedIn profile is 100% MANDATORY
+  const effectiveLinkedIn = linkedin || (sourceUrl.includes("linkedin.com/in/") ? sourceUrl : "");
+  if (!validateLinkedInProfileUrl(effectiveLinkedIn)) return false;
+
+  // 3. Email is 100% MANDATORY and must be genuine
+  if (!email || !validateGenuineEmail(email)) return false;
+
+  // 4. Reject generic company catch-all email where local part equals company name (e.g. camtek@camtek.com)
+  const localPart = email.split("@")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+  const compClean = compName.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (compClean.length >= 3 && localPart === compClean) {
+    return false;
+  }
+
+  // 5. Domain check — reject search engines, tech forums, directories
   const srcDomain = extractDomain(sourceUrl);
   const webDomain = extractDomain(website);
-  if (EXCLUDE_DOMAINS.has(srcDomain) || EXCLUDE_DOMAINS.has(webDomain)) return false;
+  const isLinkedInSource = sourceUrl.includes("linkedin.com/in/") || srcDomain === "linkedin.com";
 
-  // 3. Email MUST be present and genuine (MANDATORY)
-  if (!validateGenuineEmail(email)) return false;
-
-  // 4. Mobile/Phone number MUST be present and genuine (MANDATORY, 10+ digits)
-  if (!validateGenuinePhone(phone)) return false;
+  if (!isLinkedInSource && EXCLUDE_DOMAINS.has(srcDomain)) return false;
+  if (webDomain && webDomain !== "linkedin.com" && EXCLUDE_DOMAINS.has(webDomain)) return false;
 
   return true;
 }
@@ -291,7 +326,7 @@ export async function loadSettings(db: D1Database): Promise<AppSettings> {
     email_delay_seconds: 300,
     last_run_key: "",
     last_run_date: "",
-    smtp_email: "test004488@gmail.com",
+    smtp_email: "reply@zuxxis.in",
   };
 
   try {

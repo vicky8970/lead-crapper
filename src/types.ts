@@ -102,6 +102,7 @@ export const FIELDNAMES = [
 ] as const;
 
 export const EXCLUDE_DOMAINS = new Set([
+  // Social media & search engines
   "linkedin.com", "facebook.com", "twitter.com", "x.com", "instagram.com", "wikipedia.org",
   "indeed.com", "glassdoor.com", "youtube.com", "upwork.com", "fiverr.com", "google.com",
   "yahoo.com", "bing.com", "duckduckgo.com", "github.com", "microsoft.com", "apple.com",
@@ -109,14 +110,34 @@ export const EXCLUDE_DOMAINS = new Set([
   "timeanddate.com", "24timezones.com", "timeandcalendars.com", "clock.zone", "timezone.com",
   "worldtimebuddy.com", "calendar.com", "wiktionary.org", "cambridge.org", "merriam-webster.com",
   "dictionary.com", "archive.org", "schema.org", "w3.org", "cloudflare.com", "fastly.com",
-  "allrecipes.com", "foodnetwork.com", "thescramble.com", "coursera.org", "udemy.com",
-  "edx.org", "sentry.io", "ingest.sentry.io", "pinterest.com", "tiktok.com", "gov.in",
-  "cbse.gov.in", "wixpress.com", "shopify.com", "wordpress.com",
+  "coursera.org", "udemy.com", "edx.org", "sentry.io", "ingest.sentry.io", "pinterest.com",
+  "tiktok.com", "gov.in", "cbse.gov.in", "wixpress.com", "shopify.com", "wordpress.com",
+
+  // Lead scraping platforms & directories (never scrape the scraping platform itself)
+  "signalhire.com", "rocketreach.co", "zoominfo.com", "lusha.com", "apollo.io", "hunter.io",
+  "contactout.com", "swordfish.ai", "kaspr.io", "seamless.ai", "lead411.com", "upcall.com",
+  "leadfeeder.com", "cognism.com", "aeroleads.com", "skrapp.io", "anymailfinder.com",
+  "clearbit.com", "voilanorbert.com", "findthatlead.com", "snov.io", "crunchbase.com",
+
+  // Tech tutorial & gadget blogs (where code examples like username@website.com live)
+  "makeuseof.com", "technobezz.com", "geekrewind.com", "theverge.com", "cnet.com", "zdnet.com",
+  "techcrunch.com", "mashable.com", "wired.com", "engadget.com", "gizmodo.com", "lifehacker.com",
+  "tomshardware.com", "digitaltrends.com", "pcmag.com", "howtogeek.com",
+
+  // Recipe & media conglomerates (where generic role inboxes like tpwkitchen live)
+  "hearst.com", "thepioneerwoman.com", "bettycrocker.com", "allrecipes.com", "foodnetwork.com",
+  "thescramble.com", "epicurious.com", "delish.com", "tasteofhome.com", "taste.com.au",
+  "goodhousekeeping.com", "marthastewart.com",
+
+  // Q&A, Chinese search, and news platforms
+  "zhihu.com", "baidu.com", "chongbuluo.com", "weibo.com", "tieba.baidu.com", "bhaskar.com",
+  "bhaskarenglish.in", "freepressjournal.in", "ndtv.com", "indiatimes.com", "hindustantimes.com"
 ]);
 
 export const DIRECTORY_DOMAINS = new Set([
   "justdial.com", "sulekha.com", "yellowpages.com", "yellowpages.co.in",
   "yelp.com", "indiamart.com", "tradeindia.com", "bark.com", "thumbtack.com", "tripadvisor.com",
+  "signalhire.com", "rocketreach.co", "zoominfo.com", "lusha.com", "apollo.io",
 ]);
 
 export const LISTICLE_INVALID_PATTERNS = [
@@ -151,5 +172,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   email_delay_seconds: 300,
   last_run_key: "",
   last_run_date: "",
-  smtp_email: "test004488@gmail.com",
+  smtp_email: "reply@zuxxis.in",
 };

@@ -10,25 +10,30 @@ export interface Env {
   // Cloudflare Browser Rendering API
   MY_BROWSER: Fetcher;
 
-  // Environment variables (set in wrangler.jsonc or via wrangler secret)
-  SMTP_HOST: string;
-  SMTP_PORT: string;
-  SMTP_EMAIL: string;
-  SMTP_PASSWORD: string;
-  SMTP_USE_TLS: string;
+  // Resend API (Transactional & Notification email)
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+  NOTIFY_EMAIL?: string;
 
-  IMAP_HOST: string;
-  IMAP_PORT: string;
-  IMAP_EMAIL: string;
-  IMAP_PASSWORD: string;
+  // Legacy SMTP/IMAP (optional)
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_EMAIL?: string;
+  SMTP_PASSWORD?: string;
+  SMTP_USE_TLS?: string;
 
-  NOTIFY_EMAIL: string;
+  IMAP_HOST?: string;
+  IMAP_PORT?: string;
+  IMAP_EMAIL?: string;
+  IMAP_PASSWORD?: string;
 
   GEMINI_API_KEY?: string;
+  HUNTER_API_KEY?: string;
 
   EMAIL_SEND_DELAY: string;
   EMAIL_SCAN_INTERVAL: string;
   EMAIL_SUBJECT: string;
+  EMAIL_VERIFIER_URL?: string;
 }
 
 declare module "cloudflare:workers" {

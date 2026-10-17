@@ -1,0 +1,42 @@
+# ─── Free Open-Source Self-Hosted Email Verifier Infrastructure ───────────────
+# Spins up local high-performance email verification API with Redis caching
+# Run: docker compose up -d
+
+services:
+  # umuterturk/email-verifier: Open-source email validation microservice
+  # Features: syntax validation, disposable email detection, role-based checks,
+  # MX record lookups, and deep SMTP handshakes with Redis caching.
+  email-verifier:
+    image: ghcr.io/umuterturk/email-verifier:latest
+    container_name: local-email-verifier
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - REDIS_URL=redis://redis:6379/0
+      - CACHE_TTL=86400
+      - SMTP_TIMEOUT=5
+    depends_on:
+      - redis
+    networks:
+      - lead-scraper-net
+
+  # Redis Cache Layer (speeds up repeat verification queries)
+  redis:
+    image: redis:7-alpine
+    container_name: verifier-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - lead-scraper-net
+
+networks:
+  lead-scraper-net:
+    driver: bridge
+
+volumes:
+  redis-data:

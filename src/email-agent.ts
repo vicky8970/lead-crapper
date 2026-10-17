@@ -8,212 +8,45 @@
 
 import type { Env } from "../env.d";
 import { checkMxRecords, validateGenuineEmail } from "./utils";
+import { sendViaResend } from "./resend";
 
-// ─── Email Template ─────────────────────────────────────────────────────────
-
-// The default HTML email template (from public/email_template.html)
-const EMAIL_TEMPLATE_FALLBACK = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>Let's build your next digital product</title>
-<style>
-  body{margin:0;padding:0;background:#EEF2F7;}
-  table{border-collapse:collapse;}
-  img{border:0;display:block;}
-  a{text-decoration:none;}
-  @media only screen and (max-width:620px){
-    .wrap{width:100% !important;}
-    .pad{padding-left:22px !important;padding-right:22px !important;}
-    .h1{font-size:28px !important;line-height:36px !important;}
-    .col{display:block !important;width:100% !important;}
-    .gap{padding-bottom:12px !important;}
-  }
-</style>
-</head>
-<body style="margin:0;padding:0;background:#EEF2F7;">
-
-<!-- Preheader (hidden preview text) -->
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#EEF2F7;">
-  Websites, apps and AI agents that automate your business. Let's talk this week.
-</div>
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF2F7;">
-<tr><td align="center" style="padding:28px 12px;">
-
-  <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;">
-
-    <!-- HEADER / HERO -->
-    <tr>
-      <td class="pad" style="background:#0F172A;background-image:linear-gradient(135deg,#0F172A 0%,#1E3A8A 60%,#4F46E5 100%);padding:40px 40px 44px 40px;">
-        <p style="margin:0 0 28px 0;font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:bold;color:#FFFFFF;">
-          &#9670; NAVOTO PVT. LTD.
-        </p>
-        <h1 class="h1" style="margin:0 0 16px 0;font-family:Georgia,'Times New Roman',serif;font-size:36px;line-height:44px;font-weight:bold;color:#FFFFFF;">
-          Grow faster with software that works while you sleep.
-        </h1>
-        <p style="margin:0 0 28px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#C7D2FE;">
-          We build websites, mobile apps and AI agents that take repetitive work off your team, so you can focus on customers and growth.
-        </p>
-        <table role="presentation" cellpadding="0" cellspacing="0">
-          <tr>
-            <td style="background:#FBBF24;border-radius:8px;">
-              <a href="tel:+918287149587" style="display:inline-block;padding:14px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#0F172A;">Book a free consultation</a>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-
-    <!-- INTRO -->
-    <tr>
-      <td class="pad" style="padding:36px 40px 8px 40px;">
-        <p style="margin:0 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#334155;">Hello {contact_name},</p>
-        <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#334155;">
-          Is your business ({company_name}) still doing manual work that software could handle? We are a software development company that helps businesses go fully digital, from a new website to a complete automation system. Here is what we can do for you:
-        </p>
-      </td>
-    </tr>
-
-    <!-- SERVICES -->
-    <tr>
-      <td class="pad" style="padding:20px 40px 8px 40px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-          <tr>
-            <td class="col gap" width="50%" valign="top" style="padding:0 8px 16px 0;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;border-radius:12px;">
-                <tr><td style="padding:22px 20px;">
-                  <p style="margin:0 0 8px 0;font-size:28px;">&#127760;</p>
-                  <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#0F172A;">Dynamic websites</p>
-                  <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#475569;">Fast, responsive sites that look great on every screen and turn visitors into customers.</p>
-                </td></tr>
-              </table>
-            </td>
-            <td class="col gap" width="50%" valign="top" style="padding:0 0 16px 8px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;border-radius:12px;">
-                <tr><td style="padding:22px 20px;">
-                  <p style="margin:0 0 8px 0;font-size:28px;">&#128241;</p>
-                  <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#0F172A;">Mobile &amp; web apps</p>
-                  <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#475569;">Custom apps built around how your business actually runs, ready to scale.</p>
-                </td></tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td class="col gap" width="50%" valign="top" style="padding:0 8px 0 0;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;border-radius:12px;">
-                <tr><td style="padding:22px 20px;">
-                  <p style="margin:0 0 8px 0;font-size:28px;">&#9881;&#65039;</p>
-                  <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#0F172A;">Business automation</p>
-                  <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#475569;">Connect your tools and remove manual tasks like billing, reports and follow-ups.</p>
-                </td></tr>
-              </table>
-            </td>
-            <td class="col" width="50%" valign="top" style="padding:0 0 0 8px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF2FF;border-radius:12px;border:1px solid #C7D2FE;">
-                <tr><td style="padding:22px 20px;">
-                  <p style="margin:0 0 8px 0;font-size:28px;">&#129302;</p>
-                  <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:17px;font-weight:bold;color:#3730A3;">AI agent automation</p>
-                  <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#475569;">AI agents that answer customers, qualify leads and handle daily work around the clock.</p>
-                </td></tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-
-    <!-- WHY US -->
-    <tr>
-      <td class="pad" style="padding:32px 40px 8px 40px;">
-        <h2 style="margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:32px;color:#0F172A;">Why businesses work with us</h2>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:24px;color:#334155;">
-          <tr><td width="26" valign="top" style="color:#4F46E5;font-weight:bold;">&#10003;</td><td style="padding-bottom:8px;">Clear timelines and regular progress updates</td></tr>
-          <tr><td width="26" valign="top" style="color:#4F46E5;font-weight:bold;">&#10003;</td><td style="padding-bottom:8px;">Clean, secure code that is easy to maintain and grow</td></tr>
-          <tr><td width="26" valign="top" style="color:#4F46E5;font-weight:bold;">&#10003;</td><td style="padding-bottom:8px;">Affordable pricing with support after launch</td></tr>
-          <tr><td width="26" valign="top" style="color:#4F46E5;font-weight:bold;">&#10003;</td><td>A free discovery call to map out your idea, with no obligation</td></tr>
-        </table>
-      </td>
-    </tr>
-
-    <!-- CTA BLOCK -->
-    <tr>
-      <td class="pad" style="padding:28px 40px 40px 40px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0F172A;border-radius:14px;">
-          <tr>
-            <td align="center" style="padding:32px 24px;">
-              <p style="margin:0 0 8px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:32px;font-weight:bold;color:#FFFFFF;">Have a project in mind?</p>
-              <p style="margin:0 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:24px;color:#CBD5E1;">Tell us what you need and we will reply with a plan and a quote.</p>
-              <table role="presentation" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="background:#FBBF24;border-radius:8px;">
-                    <a href="mailto:vicky04804@gmail.com?subject=Hi%20-%20I%20want%20to%20discuss%20a%20project&body=Hi%2C%20I%20am%20interested%20in%20your%20services." style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:#0F172A;">Reply “Hi” by email</a>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:18px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:24px;color:#FFFFFF;">
-                &#128222; <a href="tel:+918287149587" style="color:#FDE68A;font-weight:bold;">+91 82871 49587</a>
-                &nbsp;&nbsp;|&nbsp;&nbsp;
-                &#9993;&#65039; <a href="mailto:vicky04804@gmail.com" style="color:#FDE68A;font-weight:bold;">vicky04804@gmail.com</a>
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-
-    <!-- FOOTER -->
-    <tr>
-      <td class="pad" align="center" style="background:#F8FAFC;padding:24px 40px;border-top:1px solid #E2E8F0;">
-        <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#64748B;">
-          <strong>Navoto Pvt. Ltd.</strong> &middot; Delhi 110044, India
-        </p>
-        <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#94A3B8;">
-          You are receiving this email because we believe our services can help your business.
-          If you prefer not to hear from us, <a href="mailto:vicky04804@gmail.com?subject=Unsubscribe" style="color:#64748B;text-decoration:underline;">unsubscribe here</a>.
-        </p>
-      </td>
-    </tr>
-
-  </table>
-
-</td></tr>
-</table>
-</body>
-</html>`;
+// ─── Plain Text Email Generator ─────────────────────────────────────────────
+// Plain text cold emails land in Primary inbox. HTML templates go to Promotions/Spam.
+// Rules: No images, no HTML, max 1 link, conversational tone, short (4-6 sentences).
 
 /**
- * Load the HTML email template.
- * In Cloudflare Workers, we embed it or fetch from R2.
+ * Generate a personalized plain text cold outreach email.
+ * Designed to land in Primary inbox, not Promotions or Spam.
  */
-export async function loadEmailTemplate(env: Env): Promise<string> {
-  try {
-    // Try loading from R2 bucket (if uploaded)
-    const obj = await env.LEADS_BUCKET.get("templates/email_template.html");
-    if (obj) {
-      return await obj.text();
-    }
-  } catch {
-    // Fallback to embedded HTML template
-  }
-  return EMAIL_TEMPLATE_FALLBACK;
-}
-
-/**
- * Fill placeholders in the email template.
- */
-export function renderEmail(
-  template: string,
-  lead: { company_name?: string; contact_name?: string; website?: string }
-): string {
-  const contact = (lead.contact_name || "").trim() || "Business Owner";
+export function generateOutreachEmail(lead: {
+  company_name?: string;
+  contact_name?: string;
+  website?: string;
+}): string {
+  const contact = (lead.contact_name || "").trim() || "there";
   const company = (lead.company_name || "").trim() || "your company";
-  return template
-    .replace(/{company_name}/g, company)
-    .replace(/{contact_name}/g, contact)
-    .replace(/{website}/g, lead.website || "");
+
+  return [
+    `Hi ${contact},`,
+    ``,
+    `I wanted to reach out to see if ${company} has any upcoming requirements for website development, mobile apps, business automation, or any other software solutions.`,
+    ``,
+    `At Zuxxis, we help businesses turn their ideas into reality by delivering high-quality, reliable, and cost-effective technology solutions. While we're a growing company, our team has strong technical expertise and a commitment to delivering professional results at affordable prices.`,
+    ``,
+    `Whether you're looking to build a new website, automate repetitive tasks, develop a custom application, or improve your existing digital systems, we'd be happy to help.`,
+    ``,
+    `Have a project in mind or need help with anything development-related? Feel free to reach out. We'd love to understand your requirements and provide a solution that fits your goals and budget.`,
+    ``,
+    `You can also explore our website to learn more about us and see our work: https://zuxxis.in/`,
+    ``,
+    `Looking forward to connecting with you.`,
+    ``,
+    `Best regards,`,
+    `Vicky`,
+    `Zuxxis — Software & Automation`,
+    `Website: https://zuxxis.in/`,
+    `Phone: +91 82871 49587 | +91 70558 54557`,
+  ].join("\n");
 }
 
 // ─── SMTP Email Sender via Cloudflare TCP Sockets ───────────────────────────
@@ -228,16 +61,16 @@ function generateMessageId(domain: string): string {
 }
 
 /**
- * Build a complete MIME email message string.
+ * Build a simple plain text MIME email message.
+ * No HTML, no multipart — just text/plain for maximum deliverability.
  */
 function buildMimeMessage(opts: {
   from: string;
   to: string;
   subject: string;
-  htmlBody: string;
+  textBody: string;
   messageId: string;
 }): string {
-  const boundary = `----=_Part_${Date.now()}_${Math.random().toString(36).substring(2)}`;
   const date = new Date().toUTCString();
   const safeFrom = opts.from.replace(/[\r\n]/g, "").trim();
   const safeTo = opts.to.replace(/[\r\n]/g, "").trim();
@@ -251,41 +84,40 @@ function buildMimeMessage(opts: {
     `Message-ID: ${safeMsgId}`,
     `Date: ${date}`,
     `MIME-Version: 1.0`,
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    ``,
-    `--${boundary}`,
     `Content-Type: text/plain; charset=UTF-8`,
     `Content-Transfer-Encoding: 7bit`,
     ``,
-    `Please view this email in an HTML-capable client.`,
-    ``,
-    `--${boundary}`,
-    `Content-Type: text/html; charset=UTF-8`,
-    `Content-Transfer-Encoding: 7bit`,
-    ``,
-    opts.htmlBody,
-    ``,
-    `--${boundary}--`,
+    opts.textBody,
   ].join("\r\n");
 }
 
 /**
- * Send an email via SMTP using Cloudflare TCP Sockets (cloudflare:sockets).
+ * Send a plain text email via SMTP using Cloudflare TCP Sockets or Resend API.
  */
 export async function sendEmailSMTP(
   env: Env,
   toEmail: string,
   subject: string,
-  htmlBody: string,
+  textBody: string,
   messageId: string
 ): Promise<boolean> {
+  // If Resend API is configured, use Resend (recommended & reliable)
+  if (env.RESEND_API_KEY) {
+    const res = await sendViaResend(env, {
+      to: toEmail,
+      subject,
+      text: textBody,
+    });
+    return res.success;
+  }
+
   const smtpHost = env.SMTP_HOST;
   const smtpPort = parseInt(env.SMTP_PORT || "587", 10);
   const smtpEmail = env.SMTP_EMAIL;
   const smtpPassword = env.SMTP_PASSWORD;
 
   if (!smtpHost || !smtpEmail || !smtpPassword) {
-    console.error("[SMTP] Not configured. Skipping send.");
+    console.error("[Email Dispatcher] Neither Resend nor SMTP is configured. Skipping send.");
     return false;
   }
 
@@ -404,12 +236,12 @@ export async function sendEmailSMTP(
       return false;
     }
 
-    // Build and send the full MIME message
+    // Build and send the plain text MIME message
     const message = buildMimeMessage({
       from: smtpEmail,
       to: toEmail,
       subject,
-      htmlBody,
+      textBody,
       messageId,
     });
 
@@ -420,7 +252,7 @@ export async function sendEmailSMTP(
     await writer.close();
 
     if (dataResp.startsWith("250")) {
-      console.log(`[SMTP] ✉️ Sent HTML email to ${toEmail}`);
+      console.log(`[SMTP] Sent plain text email to ${toEmail}`);
       return true;
     } else {
       console.error(`[SMTP] Send failed: ${dataResp}`);
@@ -439,10 +271,9 @@ export async function sendEmailSMTP(
  * Called from the scheduled cron trigger handler.
  */
 export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<number> {
-  const template = await loadEmailTemplate(env);
-  const smtpEmail = env.SMTP_EMAIL || "";
-  const domain = smtpEmail.includes("@") ? smtpEmail.split("@")[1] : "leadagent.local";
-  const emailSubject = env.EMAIL_SUBJECT || "Quick Question for {company_name}";
+  const senderEmail = env.RESEND_FROM_EMAIL || env.SMTP_EMAIL || "reply@zuxxis.in";
+  const domain = senderEmail.includes("@") ? senderEmail.split("@")[1] : "zuxxis.in";
+  const emailSubject = env.EMAIL_SUBJECT || "Quick question about {company_name}";
 
   let sentCount = 0;
 
@@ -479,10 +310,10 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
       const msgId = generateMessageId(domain);
       const subject = emailSubject.replace("{company_name}", lead.company_name || "your company");
 
-      // Verify MX records before attempting SMTP delivery
+      // Verify MX records before attempting delivery
       const hasMx = await checkMxRecords(leadEmail);
       if (!hasMx) {
-        console.warn(`[Email Agent] ❌ Skipping ${leadEmail} — Domain has no valid MX records.`);
+        console.warn(`[Email Agent] Skipping ${leadEmail} — Domain has no valid MX records.`);
         await env.DB.prepare(
           `INSERT INTO email_campaigns (lead_id, lead_email, company_name, contact_name, message_id, subject, status, sent_at)
            VALUES (?, ?, ?, ?, ?, ?, 'invalid_domain', datetime('now'))`
@@ -492,9 +323,10 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
         continue;
       }
 
-      const htmlBody = renderEmail(template, lead);
+      // Generate plain text email (no HTML = lands in Primary inbox)
+      const textBody = generateOutreachEmail(lead);
 
-      const success = await sendEmailSMTP(env, leadEmail, subject, htmlBody, msgId);
+      const success = await sendEmailSMTP(env, leadEmail, subject, textBody, msgId);
 
       if (success) {
         await env.DB.prepare(
@@ -509,7 +341,7 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
           .run();
 
         sentCount++;
-        console.log(`[Email Agent] ✉️ Sent to ${leadEmail} (${lead.company_name})`);
+        console.log(`[Email Agent] Sent to ${leadEmail} (${lead.company_name})`);
       } else {
         await env.DB.prepare(
           `INSERT INTO email_campaigns (lead_id, lead_email, company_name, contact_name, message_id, subject, status, sent_at)
@@ -517,7 +349,7 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
         )
           .bind(lead.id, leadEmail, lead.company_name || "", lead.contact_name || "", msgId, subject)
           .run();
-        console.warn(`[Email Agent] ❌ Failed to send to ${leadEmail}`);
+        console.warn(`[Email Agent] Failed to send to ${leadEmail}`);
       }
     }
   } catch (e) {
@@ -548,7 +380,7 @@ export async function getAgentStatus(env: Env): Promise<Record<string, any>> {
     total_sent: totalSent?.cnt || 0,
     total_replies: totalReplies?.cnt || 0,
     queue_size: queueSize?.cnt || 0,
-    smtp_configured: Boolean(env.SMTP_HOST && env.SMTP_EMAIL && env.SMTP_PASSWORD),
+    smtp_configured: Boolean(env.RESEND_API_KEY || (env.SMTP_HOST && env.SMTP_EMAIL && env.SMTP_PASSWORD)),
     imap_configured: Boolean(env.IMAP_HOST && env.IMAP_EMAIL && env.IMAP_PASSWORD),
   };
 }
@@ -597,8 +429,8 @@ export async function manuallySendToLead(
   env: Env,
   leadEmail: string
 ): Promise<{ success?: boolean; error?: string; message?: string }> {
-  if (!env.SMTP_HOST || !env.SMTP_EMAIL || !env.SMTP_PASSWORD) {
-    return { error: "SMTP not configured" };
+  if (!env.RESEND_API_KEY && (!env.SMTP_HOST || !env.SMTP_EMAIL || !env.SMTP_PASSWORD)) {
+    return { error: "Email provider not configured (Resend or SMTP required)" };
   }
 
   // Check if already sent
@@ -628,16 +460,18 @@ export async function manuallySendToLead(
     return { error: `Mailbox domain has no valid MX mail records: ${leadEmail}` };
   }
 
-  const template = await loadEmailTemplate(env);
-  const domain = env.SMTP_EMAIL.includes("@") ? env.SMTP_EMAIL.split("@")[1] : "leadagent.local";
+  const senderEmail = env.RESEND_FROM_EMAIL || env.SMTP_EMAIL || "reply@zuxxis.in";
+  const domain = senderEmail.includes("@") ? senderEmail.split("@")[1] : "zuxxis.in";
   const msgId = generateMessageId(domain);
-  const emailSubject = (env.EMAIL_SUBJECT || "Quick Question for {company_name}").replace(
+  const emailSubject = (env.EMAIL_SUBJECT || "Quick question about {company_name}").replace(
     "{company_name}",
     lead.company_name || "your company"
   );
-  const htmlBody = renderEmail(template, lead);
 
-  const success = await sendEmailSMTP(env, leadEmail, emailSubject, htmlBody, msgId);
+  // Generate plain text email (no HTML = lands in Primary inbox)
+  const textBody = generateOutreachEmail(lead);
+
+  const success = await sendEmailSMTP(env, leadEmail, emailSubject, textBody, msgId);
 
   if (success) {
     await env.DB.prepare(
@@ -652,5 +486,5 @@ export async function manuallySendToLead(
     return { success: true, message: `Email sent to ${leadEmail}` };
   }
 
-  return { error: `SMTP send failed to ${leadEmail}` };
+  return { error: `Send failed to ${leadEmail}` };
 }

@@ -4,18 +4,116 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>Let's build your next digital product</title>
+<title>Let's build your next digital product | Zuxxis</title>
 <style>
-  body{margin:0;padding:0;background:#EEF2F7;}
-  table{border-collapse:collapse;}
-  img{border:0;display:block;}
-  a{text-decoration:none;}
-  @media only screen and (max-width:620px){
-    .wrap{width:100% !important;}
-    .pad{padding-left:22px !important;padding-right:22px !important;}
-    .h1{font-size:28px !important;line-height:36px !important;}
-    .col{display:block !important;width:100% !important;}
-    .gap{padding-bottom:12px !important;}
+  body {
+    margin: 0;
+    padding: 0;
+    background: #EEF2F7;
+    font-family: Arial, Helvetica, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  table { border-collapse: collapse; }
+  img { border: 0; display: block; outline: none; }
+  a { text-decoration: none; }
+
+  /* Modal Popup Styles */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(15, 23, 42, 0.75);
+    backdrop-filter: blur(4px);
+    z-index: 99999;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    box-sizing: border-box;
+  }
+
+  /* CSS :target fallback so modal also opens without JS */
+  .modal-overlay:target {
+    display: flex !important;
+  }
+
+  .modal-card {
+    background: #FFFFFF;
+    border-radius: 16px;
+    max-width: 460px;
+    width: 100%;
+    padding: 32px 28px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+    position: relative;
+    box-sizing: border-box;
+    animation: modalPop 0.25s ease-out;
+  }
+
+  @keyframes modalPop {
+    from { opacity: 0; transform: scale(0.95); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  .modal-close-btn {
+    position: absolute;
+    top: 14px;
+    right: 18px;
+    font-size: 28px;
+    line-height: 1;
+    color: #64748B;
+    background: none;
+    border: none;
+    cursor: pointer;
+    text-decoration: none;
+    padding: 4px 8px;
+  }
+  .modal-close-btn:hover { color: #0F172A; }
+
+  .form-input {
+    width: 100%;
+    padding: 14px 16px;
+    font-size: 16px;
+    border: 1.5px solid #CBD5E1;
+    border-radius: 10px;
+    box-sizing: border-box;
+    outline: none;
+    font-family: inherit;
+    color: #0F172A;
+    background: #F8FAFC;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .form-input:focus {
+    border-color: #4F46E5;
+    background: #FFFFFF;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+  }
+
+  .btn-submit {
+    width: 100%;
+    padding: 15px 20px;
+    font-size: 16px;
+    font-weight: bold;
+    color: #0F172A;
+    background: #FBBF24;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    box-sizing: border-box;
+    font-family: inherit;
+    transition: background 0.2s, transform 0.1s;
+  }
+  .btn-submit:hover { background: #F59E0B; }
+  .btn-submit:active { transform: scale(0.99); }
+
+  @media only screen and (max-width: 620px) {
+    .wrap { width: 100% !important; max-width: 100% !important; }
+    .pad { padding-left: 20px !important; padding-right: 20px !important; }
+    .h1 { font-size: 26px !important; line-height: 34px !important; }
+    .col { display: block !important; width: 100% !important; box-sizing: border-box !important; }
+    .gap { padding-bottom: 12px !important; }
+    .modal-card { padding: 24px 20px !important; }
   }
 </style>
 </head>
@@ -29,24 +127,33 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF2F7;">
 <tr><td align="center" style="padding:28px 12px;">
 
-  <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;">
+  <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.06);">
 
     <!-- HEADER / HERO -->
     <tr>
       <td class="pad" style="background:#0F172A;background-image:linear-gradient(135deg,#0F172A 0%,#1E3A8A 60%,#4F46E5 100%);padding:40px 40px 44px 40px;">
-        <p style="margin:0 0 28px 0;font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:bold;color:#FFFFFF;">
-          &#9670; NAVOTO PVT. LTD.
-        </p>
+        
+        <!-- BRAND LOGO -->
+        <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;">
+          <tr>
+            <td style="background:#FFFFFF;border-radius:10px;padding:8px 16px;display:inline-block;box-shadow:0 2px 8px rgba(0,0,0,0.15);">
+              <img src="https://lead-scraper-ai.vicky04804.workers.dev/logo-png.png" alt="Zuxxis" width="140" style="width:140px;max-width:140px;height:auto;display:block;border:0;" />
+            </td>
+          </tr>
+        </table>
+
         <h1 class="h1" style="margin:0 0 16px 0;font-family:Georgia,'Times New Roman',serif;font-size:36px;line-height:44px;font-weight:bold;color:#FFFFFF;">
           Grow faster with software that works while you sleep.
         </h1>
         <p style="margin:0 0 28px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#C7D2FE;">
           We build websites, mobile apps and AI agents that take repetitive work off your team, so you can focus on customers and growth.
         </p>
+        
+        <!-- CTA BUTTON -->
         <table role="presentation" cellpadding="0" cellspacing="0">
           <tr>
             <td style="background:#FBBF24;border-radius:8px;">
-              <a href="tel:+918287149587" style="display:inline-block;padding:14px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#0F172A;">Book a free consultation</a>
+              <a href="#bookingModal" onclick="openBookingModal(event);" style="display:inline-block;padding:14px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#0F172A;">Book a free consultation</a>
             </td>
           </tr>
         </table>
@@ -56,9 +163,11 @@
     <!-- INTRO -->
     <tr>
       <td class="pad" style="padding:36px 40px 8px 40px;">
-        <p style="margin:0 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#334155;">Hello {contact_name},</p>
+        <p style="margin:0 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#334155;">
+          Hello {contact_name},
+        </p>
         <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#334155;">
-          Is your business still doing manual work that software could handle? We are a software development company that helps businesses go fully digital, from a new website to a complete automation system. Here is what we can do for you:
+          Is your business ({company_name}) still doing manual work that software could handle? We are a software development company that helps businesses go fully digital, from a new website to a complete automation system. Here is what we can do for you:
         </p>
       </td>
     </tr>
@@ -124,6 +233,97 @@
       </td>
     </tr>
 
+    <!-- CLIENT REVIEWS & OFFICIAL WEBSITE SHOWCASE -->
+    <tr>
+      <td class="pad" style="padding:28px 40px 8px 40px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;overflow:hidden;">
+          <tr>
+            <td style="padding:28px 24px 20px 24px;">
+              
+              <!-- BADGE -->
+              <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:12px;">
+                <tr>
+                  <td style="background:#EEF2FF;border:1px solid #C7D2FE;border-radius:20px;padding:4px 14px;">
+                    <span style="font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:bold;color:#4338CA;letter-spacing:0.5px;">
+                      &#11088; &#11088; &#11088; &#11088; &#11088; 4.9/5 RATED &middot; CLIENT REVIEWS
+                    </span>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- HEADING -->
+              <h2 style="margin:0 0 10px 0;font-family:Georgia,'Times New Roman',serif;font-size:23px;line-height:30px;color:#0F172A;font-weight:bold;">
+                Trusted by Businesses &amp; Fast-Growing Brands
+              </h2>
+              <p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#475569;">
+                Here is what founders and leaders say after scaling with our software &amp; automation solutions:
+              </p>
+
+              <!-- REVIEWS GRID -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td class="col gap" width="50%" valign="top" style="padding:0 6px 12px 0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFFFFF;border-radius:10px;border:1px solid #E2E8F0;box-shadow:0 2px 6px rgba(0,0,0,0.03);">
+                      <tr>
+                        <td style="padding:16px 16px 14px 16px;">
+                          <p style="margin:0 0 6px 0;font-size:14px;color:#F59E0B;letter-spacing:1px;">&#9733;&#9733;&#9733;&#9733;&#9733;</p>
+                          <p style="margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#1E293B;font-style:italic;">
+                            &ldquo;Zuxxis built our web application and automated lead workflows seamlessly. Customer engagement and speed increased threefold.&rdquo;
+                          </p>
+                          <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:bold;color:#0F172A;">
+                            Rahul M. <span style="font-weight:normal;color:#64748B;">&mdash; Founder &amp; CEO</span>
+                          </p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td class="col gap" width="50%" valign="top" style="padding:0 0 12px 6px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFFFFF;border-radius:10px;border:1px solid #E2E8F0;box-shadow:0 2px 6px rgba(0,0,0,0.03);">
+                      <tr>
+                        <td style="padding:16px 16px 14px 16px;">
+                          <p style="margin:0 0 6px 0;font-size:14px;color:#F59E0B;letter-spacing:1px;">&#9733;&#9733;&#9733;&#9733;&#9733;</p>
+                          <p style="margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#1E293B;font-style:italic;">
+                            &ldquo;Spotless code quality, modern UX, and top-notch communication. They delivered 10 days ahead of schedule.&rdquo;
+                          </p>
+                          <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:bold;color:#0F172A;">
+                            Ananya V. <span style="font-weight:normal;color:#64748B;">&mdash; Operations Director</span>
+                          </p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- QUICK WEBSITE REVIEW BANNER -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;background:linear-gradient(135deg,#0F172A 0%,#1E293B 100%);border-radius:10px;border:1px solid #334155;">
+                <tr>
+                  <td style="padding:18px 20px;" align="center">
+                    <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#F1F5F9;font-weight:bold;">
+                      Want to quick review our portfolio, live client work &amp; services?
+                    </p>
+                    <p style="margin:0 0 14px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#94A3B8;line-height:19px;">
+                      Explore case studies, live demos, and full client reviews directly on our official portal.
+                    </p>
+                    <table role="presentation" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="background:#4F46E5;border-radius:8px;box-shadow:0 2px 8px rgba(79,70,229,0.35);">
+                          <a href="https://zuxxis.in/" target="_blank" style="display:inline-block;padding:11px 22px;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#FFFFFF;text-decoration:none;">
+                            &#127760; Quick Review Our Website: zuxxis.in &rarr;
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
     <!-- CTA BLOCK -->
     <tr>
       <td class="pad" style="padding:28px 40px 40px 40px;">
@@ -135,14 +335,16 @@
               <table role="presentation" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="background:#FBBF24;border-radius:8px;">
-                    <a href="mailto:vicky04804@gmail.com?subject=Hi%20-%20I%20want%20to%20discuss%20a%20project&body=Hi%2C%20I%20am%20interested%20in%20your%20services." style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:#0F172A;">Reply “Hi” by email</a>
+                    <a href="#bookingModal" onclick="openBookingModal(event);" style="display:inline-block;padding:14px 26px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:#0F172A;">Book a free consultation</a>
                   </td>
                 </tr>
               </table>
-              <p style="margin:18px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:24px;color:#FFFFFF;">
+              <p style="margin:18px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:24px;color:#FFFFFF;">
                 &#128222; <a href="tel:+918287149587" style="color:#FDE68A;font-weight:bold;">+91 82871 49587</a>
                 &nbsp;&nbsp;|&nbsp;&nbsp;
-                &#9993;&#65039; <a href="mailto:vicky04804@gmail.com" style="color:#FDE68A;font-weight:bold;">vicky04804@gmail.com</a>
+                &#9993;&#65039; <a href="mailto:zuxxisindia@gmail.com" style="color:#FDE68A;font-weight:bold;">zuxxisindia@gmail.com</a>
+                &nbsp;&nbsp;|&nbsp;&nbsp;
+                &#127760; <a href="https://zuxxis.in/" target="_blank" style="color:#FDE68A;font-weight:bold;">zuxxis.in</a>
               </p>
             </td>
           </tr>
@@ -153,12 +355,19 @@
     <!-- FOOTER -->
     <tr>
       <td class="pad" align="center" style="background:#F8FAFC;padding:24px 40px;border-top:1px solid #E2E8F0;">
+        <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto 12px auto;">
+          <tr>
+            <td align="center">
+              <img src="https://lead-scraper-ai.vicky04804.workers.dev/logo-png.png" alt="Zuxxis" width="110" style="width:110px;max-width:110px;height:auto;display:block;margin:0 auto;" />
+            </td>
+          </tr>
+        </table>
         <p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:#64748B;">
-          <strong>Navoto Pvt. Ltd.</strong> &middot; Delhi 110044, India
+          <strong>Zuxxis Pvt. Ltd.</strong> &middot; Delhi 110044, India &middot; <a href="https://zuxxis.in/" target="_blank" style="color:#4F46E5;font-weight:bold;">zuxxis.in</a>
         </p>
         <p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#94A3B8;">
           You are receiving this email because we believe our services can help your business.
-          If you prefer not to hear from us, <a href="mailto:vicky04804@gmail.com?subject=Unsubscribe" style="color:#64748B;text-decoration:underline;">unsubscribe here</a>.
+          If you prefer not to hear from us, <a href="mailto:zuxxisindia@gmail.com?subject=Unsubscribe" style="color:#64748B;text-decoration:underline;">unsubscribe here</a>.
         </p>
       </td>
     </tr>
@@ -167,5 +376,152 @@
 
 </td></tr>
 </table>
+
+<!-- BOOKING MODAL FORM -->
+<div id="bookingModal" class="modal-overlay" onclick="handleOverlayClick(event);">
+  <div class="modal-card" onclick="event.stopPropagation();">
+    <a href="#" class="modal-close-btn" onclick="closeBookingModal(event);" aria-label="Close">&times;</a>
+    
+    <div id="modalFormContainer">
+      <div style="text-align:center;margin-bottom:20px;">
+        <div style="background:#F1F5F9;display:inline-block;padding:8px 16px;border-radius:10px;margin-bottom:12px;">
+          <img src="https://lead-scraper-ai.vicky04804.workers.dev/logo-png.png" alt="Zuxxis" width="120" style="width:120px;max-width:120px;height:auto;display:block;margin:0 auto;" />
+        </div>
+        <h2 style="margin:0 0 6px 0;font-size:22px;color:#0F172A;font-family:Georgia,serif;font-weight:bold;">Book a Free Consultation</h2>
+        <p style="margin:0;font-size:14px;color:#64748B;line-height:20px;">Share your name and WhatsApp number. We will connect with you right away.</p>
+      </div>
+
+      <form id="bookingForm" onsubmit="handleBookingSubmit(event);">
+        <div style="margin-bottom:16px;">
+          <label for="clientName" style="display:block;font-size:13px;font-weight:bold;color:#334155;margin-bottom:6px;">Full Name *</label>
+          <input type="text" id="clientName" class="form-input" placeholder="e.g. Rahul Sharma" required autocomplete="name" />
+        </div>
+
+        <div style="margin-bottom:22px;">
+          <label for="clientWhatsapp" style="display:block;font-size:13px;font-weight:bold;color:#334155;margin-bottom:6px;">WhatsApp Number *</label>
+          <input type="tel" id="clientWhatsapp" class="form-input" placeholder="+91 98765 43210" required autocomplete="tel" />
+        </div>
+
+        <button type="submit" class="btn-submit">Confirm &amp; Book on WhatsApp &rarr;</button>
+      </form>
+    </div>
+
+    <!-- Success Container (replaces form after submit without touching DB) -->
+    <div id="modalSuccessContainer" style="display:none;text-align:center;padding:12px 6px;">
+      <div style="font-size:48px;line-height:1;margin-bottom:14px;">&#10004;&#65039;</div>
+      <h3 style="margin:0 0 8px 0;font-size:22px;color:#0F172A;font-family:Georgia,serif;font-weight:bold;">Consultation Requested!</h3>
+      <p id="successMessageText" style="margin:0 0 20px 0;font-size:14px;color:#475569;line-height:22px;">
+        Thank you! We have received your booking details and will reach out to you on WhatsApp.
+      </p>
+      <a id="directWhatsappLink" href="#" target="_blank" class="btn-submit" style="display:block;text-align:center;text-decoration:none;background:#25D366;color:#FFFFFF;padding:14px;">
+        Open Chat on WhatsApp Now &rarr;
+      </a>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  function openBookingModal(e) {
+    if (e) e.preventDefault();
+    var modal = document.getElementById('bookingModal');
+    if (modal) {
+      modal.style.display = 'flex';
+      var nameInput = document.getElementById('clientName');
+      if (nameInput) setTimeout(function() { nameInput.focus(); }, 100);
+    }
+  }
+
+  function closeBookingModal(e) {
+    if (e) e.preventDefault();
+    var modal = document.getElementById('bookingModal');
+    if (modal) {
+      modal.style.display = 'none';
+    }
+    if (window.location.hash === '#bookingModal') {
+      try {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      } catch (err) {}
+    }
+  }
+
+  function handleOverlayClick(e) {
+    if (e.target.id === 'bookingModal') {
+      closeBookingModal(e);
+    }
+  }
+
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeBookingModal(e);
+  });
+
+  async function handleBookingSubmit(e) {
+    e.preventDefault();
+    var name = (document.getElementById('clientName').value || '').trim();
+    var whatsapp = (document.getElementById('clientWhatsapp').value || '').trim();
+
+    if (!name || !whatsapp) {
+      alert('Please enter your name and WhatsApp number.');
+      return;
+    }
+
+    var submitBtn = document.querySelector('#bookingForm .btn-submit');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerText = 'Confirming Booking...';
+      submitBtn.style.opacity = '0.7';
+    }
+
+    // Direct WhatsApp consultation link
+    var businessNumber = '918287149587';
+    var textMessage = encodeURIComponent(
+      'Hi Zuxxis Team! I would like to book a free consultation.\n' +
+      'Name: ' + name + '\n' +
+      'WhatsApp: ' + whatsapp
+    );
+    var waUrl = 'https://wa.me/' + businessNumber + '?text=' + textMessage;
+
+    // Send to backend API (saves to Cloudflare D1 & dispatches Resend notification to personal email)
+    try {
+      var apiEndpoint = (window.location.origin && (window.location.origin.indexOf('localhost') !== -1 || window.location.origin.indexOf('127.0.0.1') !== -1))
+        ? '/api/consultation'
+        : 'https://lead-scraper-ai.vicky04804.workers.dev/api/consultation';
+
+      fetch(apiEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, whatsapp: whatsapp })
+      }).catch(function(err) {
+        console.warn('Consultation API background dispatch:', err);
+      });
+    } catch (err) {}
+
+    // Show success view
+    document.getElementById('modalFormContainer').style.display = 'none';
+    var successMsg = document.getElementById('successMessageText');
+    if (successMsg) {
+      successMsg.innerHTML = 'Thank you <strong>' + escapeHtml(name) + '</strong>! We have received your consultation request and will reach out to you at WhatsApp number <strong>' + escapeHtml(whatsapp) + '</strong> shortly.';
+    }
+
+    var waBtn = document.getElementById('directWhatsappLink');
+    if (waBtn) {
+      waBtn.href = waUrl;
+    }
+    document.getElementById('modalSuccessContainer').style.display = 'block';
+
+    // Direct redirect to WhatsApp
+    window.open(waUrl, '_blank');
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+</script>
+
 </body>
 </html>
