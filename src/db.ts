@@ -19,13 +19,17 @@ export interface DedupSets {
  * Load existing leads from D1 into memory Set objects for 4-tier deduplication.
  * This replaces the Python CSV-based dedup set loading.
  */
-export async function loadDedupSets(db: D1Database): Promise<DedupSets> {
+export async function loadDedupSets(db?: D1Database): Promise<DedupSets> {
   const sets: DedupSets = {
     emails: new Set(),
     domains: new Set(),
     phones: new Set(),
     companies: new Set(),
   };
+
+  if (!db || typeof db.prepare !== "function") {
+    return sets;
+  }
 
   try {
     const rows = await db
@@ -72,17 +76,24 @@ export function isDuplicateLead(
   const phone = (row.phone || "").trim();
   const company = (row.company_name || "").toLowerCase().trim();
 
+  // 1. Email deduplication (primary unique key)
   if (email && sets.emails.has(email)) return true;
-  if (website) {
-    const dom = extractDomain(website);
-    if (dom && sets.domains.has(dom)) return true;
-  }
+
+  // 2. Phone deduplication
   if (phone) {
     const cleanPh = phone.replace(/\D/g, "");
     if (cleanPh.length >= 7 && sets.phones.has(cleanPh)) return true;
   }
-  if (company && company.length >= 3 && sets.companies.has(company) && !isJunkCompanyName(company)) {
-    return true;
+
+  // 3. For leads without email, deduplicate by company domain or company name
+  if (!email) {
+    if (website) {
+      const dom = extractDomain(website);
+      if (dom && sets.domains.has(dom)) return true;
+    }
+    if (company && company.length >= 3 && sets.companies.has(company) && !isJunkCompanyName(company)) {
+      return true;
+    }
   }
 
   return false;
@@ -119,8 +130,9 @@ export function registerSeenLead(
 /**
  * Insert a new lead into the D1 database.
  */
-export async function insertLead(db: D1Database, lead: Record<string, string>): Promise<void> {
+export async function insertLead(db?: D1Database, lead?: Record<string, string>): Promise<void> {
   try {
+    if (!lead || !db || typeof db.prepare !== "function") return;
     const emailVal = (lead.email || "").trim() || null;
     const websiteVal = (lead.website || "").trim() || null;
     const sourceUrlVal = (lead.source_url || "").trim() || null;
@@ -152,7 +164,7 @@ export async function insertLead(db: D1Database, lead: Record<string, string>): 
 
     console.log(`[D1 Success] Saved lead to D1: ${companyNameVal} (${emailVal})`, JSON.stringify(res));
   } catch (e) {
-    console.error(`[D1 Insert Lead Error] Failed for ${lead.company_name}:`, e);
+    console.error(`[D1 Insert Lead Error] Failed for ${lead?.company_name || "unknown"}:`, e);
     throw e;
   }
 }

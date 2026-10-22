@@ -166,7 +166,7 @@
           <button id="btnStartScrape" onclick="startScraping()" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:flex;align-items:center;gap:6px;">
             <i class="ti ti-sparkles" style="font-size:15px;"></i>Discover leads
           </button>
-          <button id="btnStopScrape" onclick="stopScraping()" disabled style="background:#FCEBEB;color:#791F1F;border:0.5px solid #F09595;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:none;">
+          <button id="btnStopScrape" onclick="stopScraping(true)" disabled style="background:#FCEBEB;color:#791F1F;border:0.5px solid #F09595;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:none;">
             Stop
           </button>
         </div>
@@ -744,6 +744,9 @@
             return;
         }
 
+        isUserStopped = false;
+        scrapeTargetGoal = 100;
+
         // Update UI State
         document.getElementById("btnStartScrape").disabled = true;
         document.getElementById("btnStartScrape").style.opacity = '0.6';
@@ -753,7 +756,7 @@
         const badge = document.getElementById("statusBadge");
         badge.style.background = "#E6F1FB";
         badge.style.color = "#185FA5";
-        document.getElementById("statusText").innerText = "Scraping live (0/100)";
+        document.getElementById("statusText").innerText = `Scraping live (0/${scrapeTargetGoal})`;
 
         // Reset Counters
         scrapedCount = 0;
@@ -766,11 +769,21 @@
         const emptyRow = document.getElementById("emptyRow");
         if (emptyRow) emptyRow.remove();
 
-        logMessage(`[System] Initializing AI Lead Discovery for requirement: "${promptText}"...`);
+        logMessage(`[System] Initializing AI Lead Discovery for: "${promptText}" (Target: ${scrapeTargetGoal})...`);
+        connectScrapeStream(promptText, scrapeTargetGoal);
+    }
 
-        if (eventSource) eventSource.close();
+    let isUserStopped = false;
+    let scrapeTargetGoal = 100;
 
-        const streamUrl = `${API_BASE}/api/scrape/stream?prompt=${encodeURIComponent(promptText)}&target_count=100`;
+    function connectScrapeStream(promptText, targetCount) {
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+
+        const remaining = Math.max(1, targetCount - scrapedCount);
+        const streamUrl = `${API_BASE}/api/scrape/stream?prompt=${encodeURIComponent(promptText)}&target_count=${remaining}`;
         eventSource = new EventSource(streamUrl);
 
         eventSource.onmessage = function (event) {
@@ -780,15 +793,27 @@
                     logMessage(`[Status] ${payload.message}`);
                 } else if (payload.type === "lead") {
                     appendLeadRow(payload.data);
-                    if (payload.valid_count) {
-                        document.getElementById("statusText").innerText = `Scraping live (${payload.valid_count}/100)`;
-                    }
+                    document.getElementById("statusText").innerText = `Scraping live (${scrapedCount}/${targetCount})`;
                 } else if (payload.type === "done") {
-                    logMessage(`[Success] ${payload.message}`);
-                    stopScraping();
+                    if (scrapedCount < targetCount && !isUserStopped) {
+                        logMessage(`[System] Batch complete (${scrapedCount}/${targetCount} leads verified). Continuing next extraction batch...`);
+                        document.getElementById("statusText").innerText = `Advancing batch (${scrapedCount}/${targetCount})...`;
+                        if (eventSource) {
+                            eventSource.close();
+                            eventSource = null;
+                        }
+                        setTimeout(() => {
+                            if (!isUserStopped) {
+                                connectScrapeStream(promptText, targetCount);
+                            }
+                        }, 1200);
+                    } else {
+                        logMessage(`[Success] ${payload.message}`);
+                        stopScraping(false);
+                    }
                 } else if (payload.type === "error") {
                     logMessage(`[Error] ${payload.message}`);
-                    stopScraping();
+                    stopScraping(false);
                 }
             } catch (e) {
                 console.error("SSE parse error", e);
@@ -797,13 +822,27 @@
 
         eventSource.onerror = function (e) {
             if (eventSource && eventSource.readyState === EventSource.CLOSED) {
-                logMessage("[System] Connection closed.");
-                stopScraping();
+                if (scrapedCount < targetCount && !isUserStopped) {
+                    logMessage("[System] Batch completed. Auto-resuming next extraction batch...");
+                    if (eventSource) {
+                        eventSource.close();
+                        eventSource = null;
+                    }
+                    setTimeout(() => {
+                        if (!isUserStopped) connectScrapeStream(promptText, targetCount);
+                    }, 1500);
+                } else {
+                    logMessage("[System] Connection closed.");
+                    stopScraping(false);
+                }
             }
         };
     }
 
     function stopScraping(userInitiated = false) {
+        if (userInitiated) {
+            isUserStopped = true;
+        }
         fetch(API_BASE + '/api/scrape/stop', { method: 'POST' }).catch(e => console.error('Stop scrape call failed:', e));
         if (eventSource) {
             eventSource.close();

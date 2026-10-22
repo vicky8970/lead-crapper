@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS leads (
     contact_name TEXT,
     email TEXT UNIQUE,
     phone TEXT,
-    website TEXT UNIQUE,
+    website TEXT,
     website_status TEXT DEFAULT '',
     domain TEXT DEFAULT '',
     address TEXT,

@@ -107,6 +107,8 @@ export const EXCLUDE_DOMAINS = new Set([
   "indeed.com", "glassdoor.com", "youtube.com", "upwork.com", "fiverr.com", "google.com",
   "yahoo.com", "bing.com", "duckduckgo.com", "github.com", "microsoft.com", "apple.com",
   "stackoverflow.com", "adobe.com", "amazon.com", "quora.com", "reddit.com", "medium.com",
+  "whatsapp.com", "telegram.org", "t.me", "wa.me", "discord.com", "slack.com", "zoom.us",
+  "softonic.com", "cnet.com", "sourceforge.net", "github.io", "gitlab.com",
   "timeanddate.com", "24timezones.com", "timeandcalendars.com", "clock.zone", "timezone.com",
   "worldtimebuddy.com", "calendar.com", "wiktionary.org", "cambridge.org", "merriam-webster.com",
   "dictionary.com", "archive.org", "schema.org", "w3.org", "cloudflare.com", "fastly.com",

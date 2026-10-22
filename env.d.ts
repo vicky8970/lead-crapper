@@ -29,6 +29,8 @@ export interface Env {
 
   GEMINI_API_KEY?: string;
   HUNTER_API_KEY?: string;
+  ABSTRACT_API_KEY?: string;
+  SERPER_API_KEY?: string;
 
   EMAIL_SEND_DELAY: string;
   EMAIL_SCAN_INTERVAL: string;

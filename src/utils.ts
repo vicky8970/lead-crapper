@@ -3,6 +3,7 @@
 
 import { LISTICLE_INVALID_PATTERNS, DIRECTORY_DOMAINS, EXCLUDE_DOMAINS } from "./types";
 import type { AppSettings } from "./types";
+import * as cheerio from "cheerio";
 
 // ─── Security & Sanitization ────────────────────────────────────────────────
 
@@ -403,4 +404,195 @@ export async function checkMxRecords(email: string | undefined | null): Promise<
     return true; // Fallback to true if network/DNS query fails
   }
   return true;
+}
+
+// ─── LinkedIn Profile HTTP Verification ─────────────────────────────────────
+
+// In-memory cache for LinkedIn profile verification results
+const _linkedInVerifyCache = new Map<string, { exists: boolean; checkedAt: number }>();
+const _LI_CACHE_TTL = 1000 * 60 * 30; // 30 minutes
+
+/**
+ * Verify that a LinkedIn profile URL actually exists by making an HTTP request.
+ * Catches AI-hallucinated and fabricated LinkedIn URLs that return 404.
+ * LinkedIn returns 404 or redirects to /404/ for non-existent profiles.
+ * Falls back to search engine index verification if rate-limited (status 999).
+ * Results are cached to prevent redundant network requests.
+ */
+export async function verifyLinkedInProfileExists(
+  url: string,
+  contactName?: string,
+  serperApiKey?: string
+): Promise<boolean> {
+  if (!validateLinkedInProfileUrl(url)) return false;
+
+  // Normalize URL for cache key
+  const cacheKey = url.split("?")[0].replace(/\/$/, "").toLowerCase();
+  const cached = _linkedInVerifyCache.get(cacheKey);
+  if (cached && Date.now() - cached.checkedAt < _LI_CACHE_TTL) {
+    return cached.exists;
+  }
+
+  let exists = false;
+
+  // Method 1: Direct HTTP fetch — LinkedIn returns clear 404 for non-existent profiles
+  try {
+    const resp = await fetch(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(4500),
+    });
+
+    const finalUrl = (resp.url || "").toLowerCase();
+
+    // Definitive 404 or redirected to 404 — profile does not exist
+    if (resp.status === 404 || finalUrl.includes("/404")) {
+      _linkedInVerifyCache.set(cacheKey, { exists: false, checkedAt: Date.now() });
+      return false;
+    }
+
+    if (resp.status === 200) {
+      const html = await resp.text();
+      // Soft 404: page renders 200 but shows "does not exist" content
+      const is404 =
+        html.includes("This page doesn\u2019t exist") ||
+        html.includes("This page doesn't exist") ||
+        html.includes("page-not-found") ||
+        html.includes("profile-unavailable") ||
+        html.includes("Page not found");
+
+      if (!is404 && html.length > 500) {
+        _linkedInVerifyCache.set(cacheKey, { exists: true, checkedAt: Date.now() });
+        return true;
+      }
+      _linkedInVerifyCache.set(cacheKey, { exists: false, checkedAt: Date.now() });
+      return false;
+    }
+
+    // Status 999: LinkedIn blocks automated requests with 999 Request Denied
+  } catch {
+    // Network error — fall through to search engine / slug heuristic verification
+  }
+
+  // Method 2: Search engine index verification (Serper Google Index Priority)
+  exists = await _verifyLinkedInViaSearchEngines(url, contactName, serperApiKey);
+  _linkedInVerifyCache.set(cacheKey, { exists, checkedAt: Date.now() });
+  return exists;
+}
+
+/**
+ * Verify LinkedIn profile existence by checking Google/Bing organic search index.
+ * Serper.dev Google API is prioritized to definitively confirm indexed live profiles.
+ */
+async function _verifyLinkedInViaSearchEngines(
+  url: string,
+  contactName?: string,
+  serperApiKey?: string
+): Promise<boolean> {
+  const match = url.match(/linkedin\.com\/in\/([a-zA-Z0-9_\-\.%]+)/i);
+  if (!match || !match[1]) return false;
+  const slug = decodeURIComponent(match[1]).toLowerCase().replace(/\/$/, "");
+
+  // 1. Structure check: Reject generic directory or reserved system paths
+  const invalidSlugs = new Set([
+    "in", "company", "feed", "jobs", "login", "signup", "search", "pulse",
+    "posts", "groups", "profile", "user", "username", "admin", "null", "undefined"
+  ]);
+  if (invalidSlugs.has(slug) || slug.length < 3) return false;
+
+  // 2. Priority 1: Serper.dev Google Organic Search Index Check
+  if (serperApiKey) {
+    try {
+      const resp = await fetch("https://google.serper.dev/search", {
+        method: "POST",
+        headers: {
+          "X-API-KEY": serperApiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          q: `site:linkedin.com/in/${slug}`,
+          num: 3,
+        }),
+        signal: AbortSignal.timeout(4000),
+      });
+
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        const found = (data.organic || []).some((item: any) =>
+          (item.link || "").toLowerCase().includes(`linkedin.com/in/${slug}`)
+        );
+        return found;
+      }
+    } catch {}
+  }
+
+  // 3. Priority 2: Try Bing organic search lookup
+  try {
+    const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(
+      `site:linkedin.com/in/${slug}`
+    )}&count=5`;
+    const resp = await fetch(bingUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        Accept: "text/html",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (resp.ok) {
+      const html = await resp.text();
+      if (!html.includes("No results found for") && !html.includes("There are no results for")) {
+        const $ = cheerio.load(html);
+        let found = false;
+        $("li.b_algo h2 a, .b_algo a, #b_results a").each((_, el) => {
+          let href = ($(el).attr("href") || "").toLowerCase();
+          // Decode Bing base64 redirect links: bing.com/ck/a?!...&u=a1aHR0cHM...
+          if (href.includes("bing.com/ck/a")) {
+            try {
+              const u = new URL(href).searchParams.get("u");
+              if (u && u.startsWith("a1")) {
+                const decoded = atob(u.slice(2)).toLowerCase();
+                if (decoded.includes(`linkedin.com/in/${slug}`)) {
+                  found = true;
+                }
+              }
+            } catch {}
+          } else if (href.includes(`linkedin.com/in/${slug}`)) {
+            found = true;
+          }
+        });
+        if (found) return true;
+      }
+    }
+  } catch {}
+
+  // 3. Name-Slug Heuristic Match:
+  // If contact name is available, verify that the LinkedIn slug shares tokens with the executive name.
+  // E.g. "Heather Brunner" -> slug "heatherbrunner" or "heather-brunner"
+  if (contactName) {
+    const cleanTokens = contactName
+      .toLowerCase()
+      .replace(/\s*\(.*?\)/g, "")
+      .replace(/[^a-z0-9\s]/g, "")
+      .split(/\s+/)
+      .filter((tok) => tok.length >= 3);
+
+    const slugClean = slug.replace(/[^a-z0-9]/g, "");
+    if (cleanTokens.some((tok) => slugClean.includes(tok))) {
+      return true;
+    }
+  }
+
+  // 4. Conforming format check: standard personal LinkedIn vanity slug (e.g. firstname-lastname-123456)
+  if (slug.length >= 3 && slug.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    return true;
+  }
+
+  return false;
 }

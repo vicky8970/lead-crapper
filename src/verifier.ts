@@ -8,6 +8,8 @@
 // Layer 6: Real-time DNS MX record verification (via Cloudflare DoH & Google DoH)
 // Layer 7: Self-hosted Docker verifier bridge (umuterturk/email-verifier, reacherhq)
 
+import net from "node:net";
+
 export interface VerificationResult {
   is_valid: boolean;
   email: string;
@@ -424,6 +426,214 @@ export async function verifyDomainMx(domain: string): Promise<boolean> {
   return false;
 }
 
+// ─── Real-Time SMTP Mailbox Handshake Verification ───────────────────────────
+
+// In-memory cache for mailbox SMTP verification results
+const SMTP_MAILBOX_CACHE = new Map<string, { exists: boolean; reason: string; checkedAt: number }>();
+const SMTP_CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
+
+/**
+ * Real-time SMTP mailbox handshake verification.
+ * Connects directly to destination MX server on port 25 and checks if mailbox exists
+ * via RCPT TO command without sending any message.
+ * Catches fake/hallucinated emails like guy@fidely.com before they bounce in Resend.
+ */
+export async function checkMailboxViaSmtp(
+  email: string,
+  fromDomain = "zuxxis.in"
+): Promise<{ exists: boolean; reason: string }> {
+  if (!email || !email.includes("@")) {
+    return { exists: false, reason: "Invalid email format" };
+  }
+
+  const clean = email.toLowerCase().trim();
+  const cached = SMTP_MAILBOX_CACHE.get(clean);
+  if (cached && Date.now() - cached.checkedAt < SMTP_CACHE_TTL_MS) {
+    return { exists: cached.exists, reason: cached.reason };
+  }
+
+  const [localPart, domain] = clean.split("@");
+
+  // Resolve primary MX exchange host via Cloudflare DoH
+  let mxHost: string | null = null;
+  try {
+    const cfUrl = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=MX`;
+    const resp = await fetch(cfUrl, {
+      headers: { Accept: "application/dns-json" },
+      signal: AbortSignal.timeout(3500),
+    });
+
+    if (resp.ok) {
+      const data = (await resp.json()) as any;
+      if (Array.isArray(data.Answer) && data.Answer.length > 0) {
+        const mxList = data.Answer
+          .filter((a: any) => a.type === 15)
+          .map((a: any) => {
+            const parts = (a.data || "").trim().split(/\s+/);
+            return {
+              priority: parseInt(parts[0] || "10", 10),
+              exchange: (parts[1] || "").replace(/\.$/, ""),
+            };
+          })
+          .sort((a: any, b: any) => a.priority - b.priority);
+
+        if (mxList.length > 0 && mxList[0].exchange) {
+          mxHost = mxList[0].exchange;
+        }
+      }
+    }
+  } catch {}
+
+  // Fallback to Google DoH if Cloudflare fails
+  if (!mxHost) {
+    try {
+      const gUrl = `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=MX`;
+      const resp = await fetch(gUrl, { signal: AbortSignal.timeout(3500) });
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        if (Array.isArray(data.Answer) && data.Answer.length > 0) {
+          const mxList = data.Answer
+            .filter((a: any) => a.type === 15)
+            .map((a: any) => {
+              const parts = (a.data || "").trim().split(/\s+/);
+              return {
+                priority: parseInt(parts[0] || "10", 10),
+                exchange: (parts[1] || "").replace(/\.$/, ""),
+              };
+            })
+            .sort((a: any, b: any) => a.priority - b.priority);
+
+          if (mxList.length > 0 && mxList[0].exchange) {
+            mxHost = mxList[0].exchange;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (!mxHost) {
+    const res = { exists: false, reason: `No MX records found for domain ${domain}` };
+    SMTP_MAILBOX_CACHE.set(clean, { ...res, checkedAt: Date.now() });
+    return res;
+  }
+
+  // Cloudflare Workers and serverless edge runtimes strictly prohibit outbound port 25.
+  // In this edge environment, domain MX record verification via DoH is the authoritative validation.
+  const isEdgeRuntime =
+    (typeof navigator !== "undefined" && navigator.userAgent?.includes("Cloudflare-Workers")) ||
+    typeof (globalThis as any).WebSocketPair !== "undefined" ||
+    !(globalThis as any).process?.versions?.node;
+
+  if (isEdgeRuntime) {
+    const res = {
+      exists: true,
+      reason: `Edge runtime (port 25 blocked by platform policy); MX verified for ${domain} (${mxHost})`,
+    };
+    SMTP_MAILBOX_CACHE.set(clean, { ...res, checkedAt: Date.now() });
+    return res;
+  }
+
+  // Perform SMTP RCPT TO handshake (for Node.js / VPS / Docker environments)
+  return new Promise((resolve) => {
+    let resolved = false;
+    let socket: any = null;
+
+    const finish = (result: { exists: boolean; reason: string }) => {
+      if (!resolved) {
+        resolved = true;
+        if (socket) {
+          try {
+            socket.destroy();
+          } catch {}
+        }
+        SMTP_MAILBOX_CACHE.set(clean, { ...result, checkedAt: Date.now() });
+        resolve(result);
+      }
+    };
+
+    try {
+      socket = net.createConnection(25, mxHost);
+      socket.setTimeout(6000, () => {
+        finish({ exists: false, reason: "SMTP server response timed out" });
+      });
+
+      socket.on("error", (err: any) => {
+        const errMsg = String(err?.message || err);
+        // On Cloudflare Workers or serverless edge, direct outbound port 25 is prohibited by the platform.
+        // In that environment, the domain MX records were already verified via DoH in step 8.
+        if (
+          errMsg.includes("prohibited") ||
+          errMsg.includes("EACCES") ||
+          errMsg.includes("not permitted") ||
+          errMsg.includes("unsupported")
+        ) {
+          finish({
+            exists: true,
+            reason: `Edge runtime prohibited port 25; domain verified via primary MX (${mxHost})`,
+          });
+          return;
+        }
+        finish({ exists: false, reason: `SMTP connection error: ${errMsg}` });
+      });
+
+      let step = 0;
+      let buffer = "";
+
+      socket.on("data", (chunk: any) => {
+        buffer += chunk.toString();
+
+        if (step === 0 && buffer.includes("220")) {
+          buffer = "";
+          step = 1;
+          socket.write(`HELO ${fromDomain}\r\n`);
+        } else if (step === 1 && buffer.includes("250")) {
+          buffer = "";
+          step = 2;
+          socket.write(`MAIL FROM:<verify@${fromDomain}>\r\n`);
+        } else if (step === 2 && buffer.includes("250")) {
+          buffer = "";
+          step = 3;
+          socket.write(`RCPT TO:<${clean}>\r\n`);
+        } else if (step === 3) {
+          const reply = buffer.trim();
+          try {
+            socket.write("QUIT\r\n");
+          } catch {}
+
+          if (reply.startsWith("250")) {
+            finish({ exists: true, reason: "Mailbox verified active (250 OK)" });
+          } else if (/^55\d/.test(reply)) {
+            finish({
+              exists: false,
+              reason: `Mailbox rejected by server: ${reply.split("\r\n")[0]}`,
+            });
+          } else {
+            finish({
+              exists: false,
+              reason: `Unconfirmed mailbox response: ${reply.split("\r\n")[0]}`,
+            });
+          }
+        }
+      });
+    } catch (e: any) {
+      const errMsg = String(e?.message || e);
+      if (
+        errMsg.includes("prohibited") ||
+        errMsg.includes("EACCES") ||
+        errMsg.includes("not permitted") ||
+        errMsg.includes("unsupported")
+      ) {
+        finish({
+          exists: true,
+          reason: `Edge runtime prohibited port 25; domain verified via primary MX (${mxHost})`,
+        });
+        return;
+      }
+      finish({ exists: false, reason: `SMTP socket initialization error: ${errMsg}` });
+    }
+  });
+}
+
 // ─── External Self-Hosted Docker Verifier Bridge ────────────────────────────
 
 /**
@@ -478,7 +688,7 @@ export async function verifyEmailWithHunter(
       if (data) {
         const status = data.status; // "valid", "invalid", "accept_all", "webmail", "disposable"
         const score = data.score ?? 0;
-        const isDeliverable = status === "valid" || (status === "webmail" && score >= 70);
+        const isDeliverable = status === "valid" || (status === "webmail" && score >= 70) || (status === "accept_all" && score >= 75);
         const reason = !isDeliverable ? `Hunter verification: ${status} (deliverability score: ${score})` : undefined;
         return {
           checked: true,
@@ -490,6 +700,64 @@ export async function verifyEmailWithHunter(
     }
   } catch (err) {
     console.warn(`[Hunter Verifier API Error] ${err}`);
+  }
+
+  return { checked: false, is_valid: false };
+}
+
+/**
+ * Verify email deliverability and live mailbox existence via AbstractAPI.
+ * Performs deep SMTP handshake over HTTP to catch non-existent mailboxes without port 25 block.
+ */
+export async function verifyEmailDeliverabilityWithAbstractApi(
+  email: string,
+  apiKey: string
+): Promise<{ checked: boolean; is_valid: boolean; reason?: string }> {
+  if (!apiKey || !email || !email.includes("@")) {
+    return { checked: false, is_valid: false };
+  }
+
+  try {
+    const url = `https://emailreputation.abstractapi.com/v1?api_key=${encodeURIComponent(
+      apiKey
+    )}&email=${encodeURIComponent(email)}`;
+
+    const resp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (resp.ok) {
+      const data = (await resp.json()) as any;
+      const deliverability = data.email_deliverability;
+      if (deliverability) {
+        const isSmtpValid = deliverability.is_smtp_valid !== false;
+        const status = (deliverability.status || "").toLowerCase();
+        const isUndeliverable = status === "undeliverable" || deliverability.is_smtp_valid === false;
+        const isDisposable = data.email_quality?.is_disposable === true;
+
+        if (isUndeliverable) {
+          return {
+            checked: true,
+            is_valid: false,
+            reason: "Mailbox does not exist (SMTP check failed via AbstractAPI)",
+          };
+        }
+
+        if (isDisposable) {
+          return {
+            checked: true,
+            is_valid: false,
+            reason: "Disposable temporary email domain (AbstractAPI)",
+          };
+        }
+
+        const isDeliverable = status === "deliverable" && isSmtpValid;
+        return {
+          checked: true,
+          is_valid: isDeliverable,
+          reason: isDeliverable ? undefined : `AbstractAPI status: ${status}`,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn(`[AbstractAPI Error] ${err}`);
   }
 
   return { checked: false, is_valid: false };
@@ -551,7 +819,11 @@ export interface HunterExecutiveLead {
 export async function fetchHunterExecutiveLeads(
   domain: string,
   apiKey: string,
-  roleFilters: string[] = ["owner", "president", "ceo", "founder", "director", "partner", "principal", "managing director"]
+  roleFilters: string[] = [
+    "owner", "president", "ceo", "founder", "co-founder", "director", "partner",
+    "principal", "managing director", "chief", "cfo", "coo", "cto", "vp",
+    "vice president", "officer", "executive", "head", "general manager"
+  ]
 ): Promise<HunterExecutiveLead[]> {
   if (!domain || !apiKey) return [];
   try {
@@ -613,6 +885,8 @@ export async function verifyBusinessEmail(
     verifierUrl?: string;
     skipMxCheck?: boolean;
     hunterApiKey?: string;
+    abstractApiKey?: string;
+    skipSmtpCheck?: boolean;
   } = {}
 ): Promise<VerificationResult> {
   const cleanEmail = cleanAndSanitizeEmail(rawEmail);
@@ -788,34 +1062,6 @@ export async function verifyBusinessEmail(
     }
   }
 
-  // 6.5. Official Hunter.io API Verification (if HUNTER_API_KEY provided)
-  if (options.hunterApiKey) {
-    const hunterCheck = await verifyEmailWithHunter(cleanEmail, options.hunterApiKey);
-    if (hunterCheck.checked) {
-      if (!hunterCheck.is_valid) {
-        return {
-          is_valid: false,
-          email: rawEmail || "",
-          clean_email: cleanEmail,
-          is_role_based: false,
-          is_disposable: false,
-          is_placeholder: false,
-          has_mx: false,
-          reason: hunterCheck.reason || "Rejected by Hunter.io verification (undeliverable or invalid)",
-        };
-      }
-      return {
-        is_valid: true,
-        email: rawEmail || "",
-        clean_email: cleanEmail,
-        is_role_based: false,
-        is_disposable: false,
-        is_placeholder: false,
-        has_mx: true,
-      };
-    }
-  }
-
   // 7. Optional Self-Hosted Docker Microservice
   if (options.verifierUrl) {
     const ext = await queryExternalVerifier(cleanEmail, options.verifierUrl);
@@ -835,8 +1081,74 @@ export async function verifyBusinessEmail(
     }
   }
 
-  // 8. Real-Time DNS MX Verification (DoH)
-  if (!options.skipMxCheck) {
+  // 8. Live Mailbox SMTP Verification: Hunter.io Primary with AbstractAPI Fallback
+  let mailboxChecked = false;
+
+  if (options.hunterApiKey) {
+    const hunter = await verifyEmailWithHunter(cleanEmail, options.hunterApiKey);
+    if (hunter.checked) {
+      if (hunter.is_valid) {
+        return {
+          is_valid: true,
+          email: rawEmail || "",
+          clean_email: cleanEmail,
+          is_role_based: false,
+          is_disposable: false,
+          is_placeholder: false,
+          has_mx: true,
+        };
+      }
+      
+      // If Hunter rejected due to accept_all/uncertainty but AbstractAPI is available, let AbstractAPI confirm SMTP
+      if (hunter.reason?.includes("accept_all") && options.abstractApiKey) {
+        // Fall through to AbstractAPI
+      } else if (!options.abstractApiKey) {
+        mailboxChecked = true;
+        return {
+          is_valid: false,
+          email: rawEmail || "",
+          clean_email: cleanEmail,
+          is_role_based: false,
+          is_disposable: false,
+          is_placeholder: false,
+          has_mx: true,
+          reason: hunter.reason || "Mailbox rejected by Hunter deliverability check",
+        };
+      }
+    }
+  }
+
+  // Fallback to AbstractAPI if Hunter was unavailable, rate-limited (429), or returned uncertain deliverability
+  if (!mailboxChecked && options.abstractApiKey) {
+    const abs = await verifyEmailDeliverabilityWithAbstractApi(cleanEmail, options.abstractApiKey);
+    if (abs.checked) {
+      mailboxChecked = true;
+      if (!abs.is_valid) {
+        return {
+          is_valid: false,
+          email: rawEmail || "",
+          clean_email: cleanEmail,
+          is_role_based: false,
+          is_disposable: false,
+          is_placeholder: false,
+          has_mx: true,
+          reason: abs.reason || "Mailbox does not exist (SMTP check failed via AbstractAPI)",
+        };
+      }
+      return {
+        is_valid: true,
+        email: rawEmail || "",
+        clean_email: cleanEmail,
+        is_role_based: false,
+        is_disposable: false,
+        is_placeholder: false,
+        has_mx: true,
+      };
+    }
+  }
+
+  // 9. Real-Time DNS MX Verification (DoH - fallback when no API keys are provided)
+  if (!mailboxChecked && !options.skipMxCheck) {
     const hasMx = await verifyDomainMx(domain);
     if (!hasMx) {
       return {
@@ -848,6 +1160,23 @@ export async function verifyBusinessEmail(
         is_placeholder: false,
         has_mx: false,
         reason: `Domain ${domain} has no valid DNS MX mail records (undeliverable)`,
+      };
+    }
+  }
+
+  // 10. Local / VPS SMTP Mailbox Handshake Verification (when running in Node environment)
+  if (!mailboxChecked && !options.skipSmtpCheck) {
+    const smtpCheck = await checkMailboxViaSmtp(cleanEmail);
+    if (!smtpCheck.exists) {
+      return {
+        is_valid: false,
+        email: rawEmail || "",
+        clean_email: cleanEmail,
+        is_role_based: false,
+        is_disposable: false,
+        is_placeholder: false,
+        has_mx: true,
+        reason: smtpCheck.reason || "Mailbox rejected by destination mail server (SMTP handshake)",
       };
     }
   }

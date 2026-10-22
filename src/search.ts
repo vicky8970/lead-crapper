@@ -88,10 +88,13 @@ export function interpretLeadPrompt(prompt: string, expansionRound = 0): PromptI
     for (const ind of industries) {
       queries.push(`site:linkedin.com/in/ (${rolesStr}) ${locQuery} "${ind}"`);
       queries.push(`"${ind}" in ${locQuery} (${rolesStr}) business email`);
+      queries.push(`commercial "${ind}" companies in ${locQuery} official website`);
+      queries.push(`top "${ind}" contractors "${loc}" official site`);
     }
 
     if (expansionRound >= 1) {
       queries.push(`site:linkedin.com/in/ ${locQuery} (${indStr}) ("Owner" OR "President")`);
+      queries.push(`"${primaryNiche}" ${locQuery} executive email`);
     }
 
     return {
@@ -224,6 +227,11 @@ function isExcludedSearchResult(url: string): boolean {
     "ebi.ac.uk", "rfam.org", "elevenforum.com", "clutch.co", "scholarships.up.in", "up.in",
     "cambridge.org", "merriam-webster.com", "dictionary.com", "thefreedictionary.com",
     "shabdkosh.com", "nih.gov", "ncbi.nlm.nih.gov", "wikipedia.org", "wiktionary.org",
+    "porn", "sex", "xxx", "xhamster", "xvideos", "lobstertube", "desitales", "tamilsex",
+    "desihole", "porzo", "adult", "erotic", "nsfw", "escort", "dating", "casino", "gambling",
+    "qorno", "gaymaletube", "boyfriendtv", "lyrics", "rottentomatoes", "primevideo",
+    "moviesanywhere", "moviefone", "imdb.com", "scribd.com", "softpedia", "techworm",
+    "studiestoday", "learncbse", "edugrown", "shaalaa", "askfilo", "commerceschool",
   ];
 
   if (junkSubstrings.some((kw) => domain.includes(kw) || url.toLowerCase().includes(kw))) {
@@ -234,11 +242,54 @@ function isExcludedSearchResult(url: string): boolean {
 }
 
 /**
- * Search Bing, Google, and DuckDuckGo organic search endpoints using Cheerio.
- * Filters out ad links, trending topics, footers, and non-business domains.
- * Prioritizes Bing and Google on Cloudflare Workers for high reliability without CAPTCHA.
+ * Live Google Search via Serper.dev API.
+ * Returns genuine, live Google search index results for queries like:
+ * site:linkedin.com/in/ "Owner" "United States" "construction"
+ * Bypasses all bot detection, CAPTCHAs, and 999 errors.
  */
-export async function duckduckgoHTMLSearch(query: string, maxResults = 30): Promise<SearchResult[]> {
+export async function serperGoogleSearch(query: string, apiKey: string, maxResults = 30): Promise<SearchResult[]> {
+  const results: SearchResult[] = [];
+  if (!apiKey || !query) return results;
+
+  try {
+    const resp = await fetch("https://google.serper.dev/search", {
+      method: "POST",
+      headers: {
+        "X-API-KEY": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        q: query,
+        num: Math.min(maxResults, 50),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (resp.ok) {
+      const data = (await resp.json()) as any;
+      if (Array.isArray(data.organic)) {
+        for (const item of data.organic) {
+          const title = item.title || "";
+          const href = item.link || "";
+          const body = item.snippet || title;
+          if (title && href && href.startsWith("http") && !isExcludedSearchResult(href)) {
+            results.push({ title, body, href });
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[Serper API Warning] ${err}`);
+  }
+
+  return results;
+}
+
+/**
+ * Search Serper.dev (live Google Search API), Bing, Google, and DuckDuckGo organic search endpoints.
+ * Prioritizes Serper.dev Google API for 100% genuine live index data without CAPTCHA.
+ */
+export async function duckduckgoHTMLSearch(query: string, maxResults = 30, serperApiKey?: string): Promise<SearchResult[]> {
   const results: SearchResult[] = [];
   const seenHrefs = new Set<string>();
 
@@ -251,7 +302,18 @@ export async function duckduckgoHTMLSearch(query: string, maxResults = 30): Prom
     results.push({ title, body, href });
   };
 
-  // Primary: Bing Search HTML Endpoint (Fast & Highly Reliable on Cloudflare Workers)
+  // Priority 1: Serper.dev Google Search API (Real-time live Google Search index)
+  if (serperApiKey) {
+    const serperResults = await serperGoogleSearch(query, serperApiKey, maxResults);
+    for (const r of serperResults) {
+      addResult(r.title, r.body, r.href);
+    }
+    if (results.length > 0) {
+      return results;
+    }
+  }
+
+  // Priority 2: Bing Search HTML Endpoint (Fast & Reliable fallback)
   try {
     const qLower = query.toLowerCase();
     const isIndia = ["gurgaon", "delhi", "mumbai", "bangalore", "pune", "noida", "hyderabad", "chennai", "india", "justdial", "sulekha", "indiamart"].some(
@@ -514,24 +576,28 @@ export async function searchAndExtractSnippetLeads(
 export function parseLinkedInTitle(title: string): { name: string; role: string; company: string } {
   let clean = title.replace(/\s*\|\s*LinkedIn\s*$/i, "").trim();
   const parts = clean.split(/\s+[-–—]\s+/);
+  let name = parts[0] || "";
+  let role = "Executive";
+  let company = "";
+
   if (parts.length >= 3) {
-    return {
-      name: parts[0].trim(),
-      role: parts[1].trim(),
-      company: parts[2].trim(),
-    };
+    role = parts[1].trim();
+    company = parts[2].trim();
   } else if (parts.length === 2) {
-    return {
-      name: parts[0].trim(),
-      role: parts[1].trim(),
-      company: "",
-    };
+    const second = parts[1].trim();
+    if (/\s+at\s+/i.test(second)) {
+      const atParts = second.split(/\s+at\s+/i);
+      role = atParts[0].trim();
+      company = atParts[1].trim();
+    } else if (second.includes(",")) {
+      const commaParts = second.split(",");
+      role = commaParts[0].trim();
+      company = commaParts.slice(1).join(",").trim();
+    } else {
+      role = second;
+    }
   }
-  return {
-    name: parts[0] || "",
-    role: "Executive",
-    company: "",
-  };
+  return { name, role, company };
 }
 
 // Curated verified enterprise domains for high-volume targeted niches
@@ -560,7 +626,8 @@ export async function discoverSearchTargets(
   prompt: string,
   location: string,
   globalSeenDomains: Set<string>,
-  expansionRound = 0
+  expansionRound = 0,
+  serperApiKey?: string
 ): Promise<{
   snippetLeads: Array<{
     searchResult: SearchResult;
@@ -616,8 +683,25 @@ export async function discoverSearchTargets(
     }
   }
 
-  for (const q of [...new Set(queries)]) {
-    const results = await duckduckgoHTMLSearch(q, 30);
+  // Dynamically discover verified commercial business websites for any niche using Serper
+  if (targetUrls.length < 15 && cleanNiche) {
+    const compQuery = `commercial "${cleanNiche}" companies in "${loc}" official website`;
+    const compResults = await duckduckgoHTMLSearch(compQuery, 15, serperApiKey);
+    for (const cr of compResults) {
+      const cDom = extractDomain(cr.href);
+      if (cDom && !EXCLUDE_DOMAINS.has(cDom) && !cDom.includes("linkedin.com") && !localSeenDomains.has(cDom) && !globalSeenDomains.has(cDom)) {
+        localSeenDomains.add(cDom);
+        targetUrls.push(cr.href);
+      }
+    }
+  }
+
+  const uniqueQueries = [...new Set(queries)];
+  const batchSize = serperApiKey ? 2 : 4;
+  const startIdx = (expansionRound * batchSize) % Math.max(1, uniqueQueries.length);
+  const selectedQueries = uniqueQueries.slice(startIdx, startIdx + batchSize);
+  for (const q of selectedQueries) {
+    const results = await duckduckgoHTMLSearch(q, 15, serperApiKey);
 
     for (const r of results) {
       const domain = extractDomain(r.href);
@@ -671,7 +755,7 @@ export async function discoverSearchTargets(
         }
       }
 
-      if (!isLinkedIn && !localSeenDomains.has(domain) && !globalSeenDomains.has(domain)) {
+      if (!isLinkedIn && !localSeenDomains.has(domain) && !globalSeenDomains.has(domain) && targetUrls.length < 8) {
         localSeenDomains.add(domain);
         targetUrls.push(r.href);
       }
@@ -684,9 +768,9 @@ export async function discoverSearchTargets(
 // ─── Gemini AI Lead Discovery Engine ─────────────────────────────────────────
 
 const GEMINI_CANDIDATE_MODELS = [
-  "gemini-3.1-flash-lite",
   "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
+  "gemini-3.1-flash-lite",
 ];
 
 /**
@@ -764,7 +848,7 @@ Return a valid JSON array of up to ${targetCount} leads inside a \`\`\`json\`\`\
             {
               parts: [
                 {
-                  text: `Extract ${targetCount} real verified business leads where EVERY LEAD has a verified personal LinkedIn profile (https://www.linkedin.com/in/...) AND a verified direct executive email for: "${prompt}" in "${location}". Return a JSON array.`,
+                  text: `Extract ${targetCount} real verified business leads where EVERY LEAD has a verified personal LinkedIn profile (https://www.linkedin.com/in/...) AND a verified direct executive email for: "${prompt}" in "${location}". Return a JSON array strictly using keys: "company_name", "contact_name", "email", "phone", "website", "linkedin".`,
                 },
               ],
             },

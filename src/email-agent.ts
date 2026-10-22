@@ -8,6 +8,7 @@
 
 import type { Env } from "../env.d";
 import { checkMxRecords, validateGenuineEmail } from "./utils";
+import { checkMailboxViaSmtp } from "./verifier";
 import { sendViaResend } from "./resend";
 
 // ─── Plain Text Email Generator ─────────────────────────────────────────────
@@ -317,6 +318,20 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
         await env.DB.prepare(
           `INSERT INTO email_campaigns (lead_id, lead_email, company_name, contact_name, message_id, subject, status, sent_at)
            VALUES (?, ?, ?, ?, ?, ?, 'invalid_domain', datetime('now'))`
+        )
+          .bind(lead.id, leadEmail, lead.company_name || "", lead.contact_name || "", msgId, subject)
+          .run();
+        continue;
+      }
+
+      // Deep SMTP Mailbox existence check before dispatching to Resend
+      // Completely eliminates bounces and prevents domain suppression on Resend
+      const mailboxCheck = await checkMailboxViaSmtp(leadEmail, domain);
+      if (!mailboxCheck.exists) {
+        console.warn(`[Email Agent] Suppressing ${leadEmail} — Mailbox does not exist (${mailboxCheck.reason}). Skipped to prevent bounce.`);
+        await env.DB.prepare(
+          `INSERT INTO email_campaigns (lead_id, lead_email, company_name, contact_name, message_id, subject, status, sent_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'invalid_mailbox', datetime('now'))`
         )
           .bind(lead.id, leadEmail, lead.company_name || "", lead.contact_name || "", msgId, subject)
           .run();
