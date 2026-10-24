@@ -131,9 +131,38 @@ export const EXCLUDE_DOMAINS = new Set([
   "thescramble.com", "epicurious.com", "delish.com", "tasteofhome.com", "taste.com.au",
   "goodhousekeeping.com", "marthastewart.com",
 
+  // Mega-cap enterprise corporations (Targeting normal CEOs / SMBs, NOT unreachable conglomerates)
+  "netflix.com", "amazon.com", "apple.com", "microsoft.com", "google.com", "meta.com",
+  "alphabet.com", "tesla.com", "walmart.com", "target.com", "costco.com", "homedepot.com",
+  "bechtel.com", "fluor.com", "aecom.com", "cbre.com", "jll.com", "cushmanwakefield.com",
+  "hcahealthcare.com", "tenethealth.com", "boeing.com", "lockheedmartin.com", "att.com", "verizon.com",
+  "jpmorgan.com", "bankofamerica.com", "wellsfargo.com", "citigroup.com", "goldmansachs.com",
+
   // Q&A, Chinese search, and news platforms
   "zhihu.com", "baidu.com", "chongbuluo.com", "weibo.com", "tieba.baidu.com", "bhaskar.com",
-  "bhaskarenglish.in", "freepressjournal.in", "ndtv.com", "indiatimes.com", "hindustantimes.com"
+  "bhaskarenglish.in", "freepressjournal.in", "ndtv.com", "indiatimes.com", "hindustantimes.com",
+
+  // Local directory and aggregator platforms (should not be crawled as business websites)
+  "yelp.com", "yellowpages.com", "bbb.org", "angi.com", "thumbtack.com", "mapquest.com",
+  "superpages.com", "dexknows.com", "manta.com", "citysearch.com"
+]);
+
+export function isExcludedDomain(domain: string): boolean {
+  if (!domain) return false;
+  const d = domain.toLowerCase().trim().replace(/^www\./, "");
+  for (const ex of EXCLUDE_DOMAINS) {
+    if (d === ex || d.endsWith("." + ex)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export const MEGA_ENTERPRISE_NAMES = new Set([
+  "netflix", "amazon", "apple", "microsoft", "google", "meta", "facebook", "tesla",
+  "walmart", "target", "costco", "home depot", "bechtel", "fluor", "aecom", "cbre",
+  "jll", "cushman & wakefield", "cushman wakefield", "hca healthcare", "tenet healthcare",
+  "boeing", "lockheed martin", "at&t", "verizon", "jpmorgan", "bank of america", "wells fargo"
 ]);
 
 export const DIRECTORY_DOMAINS = new Set([

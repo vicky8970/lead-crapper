@@ -1,7 +1,7 @@
 // ─── Utility Functions ───────────────────────────────────────────────────────
 // Ported from Python app.py utility functions into clean TypeScript helpers
 
-import { LISTICLE_INVALID_PATTERNS, DIRECTORY_DOMAINS, EXCLUDE_DOMAINS } from "./types";
+import { LISTICLE_INVALID_PATTERNS, DIRECTORY_DOMAINS, EXCLUDE_DOMAINS, isExcludedDomain } from "./types";
 import type { AppSettings } from "./types";
 import * as cheerio from "cheerio";
 
@@ -91,6 +91,8 @@ const TECH_GIANTS = new Set([
   "openai", "astra ai", "astra", "google", "microsoft", "meta", "facebook", "twitter", "x.com",
   "github", "wikipedia", "amazon", "apple", "chatgpt", "claude", "anthropic", "gemini",
   "quora", "reddit", "medium", "linkedin", "glassdoor", "dnb", "tracxn",
+  "netflix", "tesla", "walmart", "target", "costco", "home depot", "bechtel", "fluor",
+  "aecom", "cbre", "jll", "cushman & wakefield", "hca healthcare", "tenet health", "boeing",
   "timeanddate", "24timezones", "timeandcalendars", "clock.zone", "timezone",
   "worldtimebuddy", "calendar", "wiktionary", "dictionary", "archive.org",
   "makeuseof", "technobezz", "geek rewind", "geekrewind", "signalhire", "rocketreach",
@@ -259,6 +261,7 @@ export function validateLinkedInProfileUrl(url: string | undefined | null): bool
 export function isStrictGenuineLead(row: Record<string, string>): boolean {
   const compName = (row.company_name || "").trim();
   const email = (row.email || "").trim();
+  const contact = (row.contact_name || "").trim();
   const linkedin = (row.linkedin || "").trim();
   const sourceUrl = row.source_url || "";
   const website = row.website || "";
@@ -266,27 +269,40 @@ export function isStrictGenuineLead(row: Record<string, string>): boolean {
   // 1. Company Name must be valid and non-junk
   if (!compName || isJunkCompanyName(compName) || compName.length < 2) return false;
 
-  // 2. Personal LinkedIn profile is 100% MANDATORY
-  const effectiveLinkedIn = linkedin || (sourceUrl.includes("linkedin.com/in/") ? sourceUrl : "");
-  if (!validateLinkedInProfileUrl(effectiveLinkedIn)) return false;
-
-  // 3. Email is 100% MANDATORY and must be genuine
+  // 2. Email is 100% MANDATORY and must be genuine
   if (!email || !validateGenuineEmail(email)) return false;
 
-  // 4. Reject generic company catch-all email where local part equals company name (e.g. camtek@camtek.com)
+  // 3. Contact name must be present
+  if (!contact || contact.toLowerCase() === "executive" || contact.length < 2) return false;
+
+  // 4. Personal LinkedIn profile: if provided, check validity
+  const effectiveLinkedIn = linkedin || (sourceUrl.includes("linkedin.com/in/") ? sourceUrl : "");
+  if (effectiveLinkedIn && !validateLinkedInProfileUrl(effectiveLinkedIn)) {
+    if (sourceUrl.includes("linkedin.com/in/")) return false;
+  }
+
+  // 5. Must have either a valid LinkedIn profile, a verified website, or a valid phone number
+  const hasValidPhone = validateGenuinePhone(row.phone);
+  const hasValidWebsite = website && website.startsWith("http") && !isExcludedDomain(extractDomain(website));
+  const hasValidLinkedIn = validateLinkedInProfileUrl(effectiveLinkedIn);
+  if (!hasValidLinkedIn && !hasValidWebsite && !hasValidPhone) {
+    return false;
+  }
+
+  // 6. Reject generic company catch-all email where local part equals company name (e.g. camtek@camtek.com)
   const localPart = email.split("@")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
   const compClean = compName.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (compClean.length >= 3 && localPart === compClean) {
     return false;
   }
 
-  // 5. Domain check — reject search engines, tech forums, directories
+  // 7. Domain check — reject search engines, tech forums, directories, mega-conglomerates
   const srcDomain = extractDomain(sourceUrl);
   const webDomain = extractDomain(website);
   const isLinkedInSource = sourceUrl.includes("linkedin.com/in/") || srcDomain === "linkedin.com";
 
-  if (!isLinkedInSource && EXCLUDE_DOMAINS.has(srcDomain)) return false;
-  if (webDomain && webDomain !== "linkedin.com" && EXCLUDE_DOMAINS.has(webDomain)) return false;
+  if (!isLinkedInSource && isExcludedDomain(srcDomain)) return false;
+  if (webDomain && webDomain !== "linkedin.com" && isExcludedDomain(webDomain)) return false;
 
   return true;
 }
@@ -589,8 +605,8 @@ async function _verifyLinkedInViaSearchEngines(
     }
   }
 
-  // 4. Conforming format check: standard personal LinkedIn vanity slug (e.g. firstname-lastname-123456)
-  if (slug.length >= 3 && slug.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+  // 4. Conforming format check: standard personal LinkedIn vanity slug (e.g. firstname-lastname, name123, etc.)
+  if (slug.length >= 3 && slug.length <= 80 && /^[a-z0-9_\-\.%]+$/.test(slug)) {
     return true;
   }
 

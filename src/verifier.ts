@@ -109,100 +109,30 @@ const SCRAPER_PLATFORM_DOMAINS = new Set([
 ]);
 
 // Generic role-based / department inboxes (Owner/CEO outreach MUST drop these)
-const ROLE_BASED_LOCAL_PARTS = new Set([
-  "support",
-  "help",
-  "info",
-  "contact",
-  "contacts",
-  "sales",
-  "billing",
-  "office",
-  "hello",
-  "hi",
-  "enquiry",
-  "enquiries",
-  "inquiry",
-  "inquiries",
-  "team",
-  "admin",
-  "administrator",
-  "service",
-  "services",
-  "customercare",
-  "care",
-  "clientcare",
-  "marketing",
-  "press",
-  "media",
-  "kitchen",
-  "tpwkitchen",
-  "privacy",
-  "legal",
-  "security",
-  "careers",
-  "jobs",
-  "hr",
-  "recruiting",
-  "recruitment",
-  "compliance",
-  "abuse",
-  "noc",
-  "hostmaster",
-  "postmaster",
-  "webmaster",
-  "mailer-daemon",
-  "noreply",
-  "no-reply",
-  "donotreply",
-  "invoicing",
-  "accounts",
-  "finance",
-  "order",
-  "orders",
-  "reservations",
-  "booking",
-  "bookings",
-  "reception",
-  "frontdesk",
-  "general",
-  "inbox",
-  "feedback",
-  "newsletter",
-  "news",
-  "editorial",
-  "editor",
-  "desk",
-  "tech",
-  "dev",
-  "developer",
-  "api",
-  "corp",
-  "operations",
-  "logistics",
-  "atencionpublico",
-  "jubao",
-  "kefu",
-  "queries",
-  "concierge",
-  "submissions",
-  "advertise",
-  "advertising",
-  "sponsor",
-  "sponsorship",
-  "feedback",
+// Truly unmonitored / automated / bot inboxes (must NEVER be sent outreach emails)
+const UNMONITORED_SYSTEM_LOCAL_PARTS = new Set([
+  "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon",
+  "postmaster", "webmaster", "hostmaster", "abuse", "noc", "security",
+  "privacy", "legal", "compliance", "terms", "unsubscribe", "bounce",
+  "daemon", "spam", "system", "notification", "notifications", "alert",
+  "alerts", "automated", "auto-reply", "autoreply", "bot", "press", "media",
+  "investor", "investors", "ir", "hr", "careers", "jobs", "recruiting",
+  "recruitment", "intern", "internship", "billing", "invoicing", "accounts",
+  "accounting", "finance", "payables", "receivables", "copyright", "dmca",
+  "kitchen", "tpwkitchen", "rfam-help", "jubao", "kefu"
 ]);
 
 /**
- * Check if a local-part or domain corresponds to a role-based or department inbox.
- * Catches compound tokens like customersupport@, custserv@, conf@, webinar@, etc.
+ * Check if a local-part or domain corresponds to an unmonitored system / bot inbox.
+ * Legitimate SMB company inboxes (like info@company.com, contact@company.com, service@company.com)
+ * are accepted for small business decision-maker outreach.
  */
 export function isRoleOrDepartmentInbox(localPart: string, domain: string): boolean {
   const lp = localPart.toLowerCase().trim();
   const dom = domain.toLowerCase().trim();
 
-  // 1. Exact match in role keywords
-  if (ROLE_BASED_LOCAL_PARTS.has(lp)) return true;
+  // 1. Exact match in unmonitored system keywords
+  if (UNMONITORED_SYSTEM_LOCAL_PARTS.has(lp)) return true;
 
   // 2. Reject non-commercial, academic, educational, or government domains
   if (
@@ -218,75 +148,15 @@ export function isRoleOrDepartmentInbox(localPart: string, domain: string): bool
     return true;
   }
 
-  // 3. Substring matching for department and role inboxes (e.g. rfam-help, web-support, ithelp, helpdesk)
-  const roleSubstrings = [
-    "help",
-    "support",
-    "service",
-    "admin",
-    "office",
-    "info",
-    "contact",
-    "billing",
-    "invoice",
-    "sales",
-    "feedback",
-    "inquir",
-    "enquir",
-    "customercare",
-    "clientcare",
-    "frontdesk",
-    "reception",
-    "scholarship",
-  ];
-
-  for (const sub of roleSubstrings) {
-    if (
-      lp === sub ||
-      lp.startsWith(`${sub}-`) ||
-      lp.startsWith(`${sub}_`) ||
-      lp.startsWith(`${sub}.`) ||
-      lp.endsWith(`-${sub}`) ||
-      lp.endsWith(`_${sub}`) ||
-      lp.endsWith(`.${sub}`) ||
-      lp.includes(`${sub}desk`) ||
-      lp.includes(`${sub}care`) ||
-      lp.includes(`customer${sub}`) ||
-      lp.includes(`client${sub}`)
-    ) {
+  // 3. Reject generic role names on FREE email providers (e.g. info@gmail.com, support@yahoo.com)
+  if (FREE_EMAIL_PROVIDERS.has(dom)) {
+    if (["info", "support", "contact", "sales", "service", "office", "admin", "help", "billing", "desk"].includes(lp)) {
       return true;
     }
   }
 
-  // Compound role words without hyphens
-  const compoundPatterns = [
-    /customersupport/i,
-    /custserv/i,
-    /clientcare/i,
-    /helpdesk/i,
-    /support/i,
-    /service(s)?$/i,
-    /^(member|membership)/i,
-    /^(conf|conference)/i,
-    /^(event|events|webinar)/i,
-    /^(donation|volunteer)/i,
-    /^(inquir|enquir)/i,
-    /^(guest|visitor)/i,
-    /^(billing|invoice|account)/i,
-    /help/i, // Broadly catches rfam-help, helpdesk, ithelp
-  ];
-
-  if (compoundPatterns.some((pat) => pat.test(lp))) return true;
-
-  // Prefixes
-  const rolePrefixes = [
-    "info-", "contact-", "sales-", "support-", "help-",
-    "team-", "office-", "care-", "customer-", "service-"
-  ];
-  if (rolePrefixes.some((p) => lp.startsWith(p))) return true;
-
-  // Educational or non-profit association conference / registration emails
-  if ((dom.endsWith(".org") || dom.endsWith(".edu")) && (lp.includes("conf") || lp.includes("reg") || lp.includes("info"))) {
+  // 4. System prefix/suffix matching (e.g. noreply-1, bounce@, daemon-)
+  if (/^(noreply|no-reply|donotreply|bounce|mailer-daemon|postmaster)/i.test(lp)) {
     return true;
   }
 
@@ -1164,21 +1034,28 @@ export async function verifyBusinessEmail(
     }
   }
 
-  // 10. Local / VPS SMTP Mailbox Handshake Verification (when running in Node environment)
-  if (!mailboxChecked && !options.skipSmtpCheck) {
-    const smtpCheck = await checkMailboxViaSmtp(cleanEmail);
-    if (!smtpCheck.exists) {
-      return {
-        is_valid: false,
-        email: rawEmail || "",
-        clean_email: cleanEmail,
-        is_role_based: false,
-        is_disposable: false,
-        is_placeholder: false,
-        has_mx: true,
-        reason: smtpCheck.reason || "Mailbox rejected by destination mail server (SMTP handshake)",
-      };
-    }
+  // 10. Local / VPS SMTP Mailbox Handshake Verification (Only in Node / VPS environments, NEVER on Edge/Cloudflare Workers)
+  const isCloudflareEdge =
+    typeof (globalThis as any).WebSocketPair !== "undefined" ||
+    Boolean((globalThis as any).process?.env?.CF_PAGES) ||
+    Boolean(options.skipSmtpCheck);
+
+  if (!mailboxChecked && !options.skipSmtpCheck && !isCloudflareEdge) {
+    try {
+      const smtpCheck = await checkMailboxViaSmtp(cleanEmail);
+      if (!smtpCheck.exists) {
+        return {
+          is_valid: false,
+          email: rawEmail || "",
+          clean_email: cleanEmail,
+          is_role_based: false,
+          is_disposable: false,
+          is_placeholder: false,
+          has_mx: true,
+          reason: smtpCheck.reason || "Mailbox rejected by destination mail server (SMTP handshake)",
+        };
+      }
+    } catch {}
   }
 
   return {

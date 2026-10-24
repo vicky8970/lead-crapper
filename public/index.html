@@ -162,7 +162,7 @@
       <div id="section-discover-prompt">
         <div style="border:1px solid #378ADD;border-radius:12px;padding:0.75rem 1rem;display:flex;align-items:center;gap:10px;background:#fff;box-shadow:0 2px 10px rgba(55,138,221,0.08);">
           <i class="ti ti-wand" style="color:#378ADD;font-size:18px;"></i>
-          <input id="aiPromptInput" type="text" value='site:linkedin.com "Owner" OR "President" "United States" "construction" OR "real estate" OR "medical"' placeholder='Enter requirement, e.g. site:linkedin.com "Owner" OR "President" "United States"' style="flex:1;border:none;outline:none;font-size:14px;color:#0C0C0C;font-family:inherit;background:transparent;">
+          <input id="aiPromptInput" type="text" value='Commercial Construction & HVAC Companies in Dallas, Texas (Owner OR CEO)' placeholder='e.g. Commercial Construction & HVAC Companies in Dallas, Texas (Owner OR CEO)' style="flex:1;border:none;outline:none;font-size:14px;color:#0C0C0C;font-family:inherit;background:transparent;">
           <button id="btnStartScrape" onclick="startScraping()" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:flex;align-items:center;gap:6px;">
             <i class="ti ti-sparkles" style="font-size:15px;"></i>Discover leads
           </button>
@@ -173,12 +173,12 @@
 
         <!-- Quick Prompt Chips -->
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;margin-top:8px;">
-          <span style="color:#6B6B66;font-weight:500;margin-right:2px;">Quick Prompts:</span>
-          <button type="button" onclick="setPrompt(this)" data-prompt='site:linkedin.com "Owner" OR "President" "United States" "construction" OR "real estate" OR "medical"' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 site:linkedin.com "Owner" OR "President" "United States" (Construction / RE / Medical)</button>
-          <button type="button" onclick="setPrompt(this)" data-prompt='site:linkedin.com "Founder" OR "Managing Director" "Dubai" "retail" OR "hospitality" OR "logistics"' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 site:linkedin.com "Founder" OR "Managing Director" "Dubai" (Retail / Hospitality / Logistics)</button>
-          <button type="button" onclick="setPrompt(this)" data-prompt='site:linkedin.com "CEO" OR "Business Owner" "Israel" "manufacturing" OR "healthcare" OR "consulting"' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 site:linkedin.com "CEO" OR "Business Owner" "Israel" (Manufacturing / Healthcare / Consulting)</button>
-          <button type="button" onclick="setPrompt(this)" data-prompt='site:linkedin.com "Principal" OR "Owner" "United States" "law firm" OR "dental" OR "boutique"' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 site:linkedin.com "Principal" OR "Owner" "United States" (Law firm / Dental / Boutique)</button>
-          <button type="button" onclick="setPrompt(this)" data-prompt='site:linkedin.com "Managing Partner" OR "Founder" "Dubai" OR "Israel" "e-commerce" OR "distribution"' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 site:linkedin.com "Managing Partner" OR "Founder" "Dubai" OR "Israel" (E-commerce / Distribution)</button>
+          <span style="color:#6B6B66;font-weight:500;margin-right:2px;">Quick Prompts (SMB CEOs & Owners):</span>
+          <button type="button" onclick="setPrompt(this)" data-prompt='Commercial Construction & HVAC Companies in Dallas, Texas (Owner OR CEO)' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Construction & HVAC in Dallas (Owner/CEO)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt='Plumbing & Electrical Contractors in California (Founder OR President)' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Plumbing & Electrical in California (Founder/President)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt='Digital Marketing & Web Agencies in New York (Founder OR CEO)' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Marketing & Web Agencies in New York (CEO/Founder)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt='Real Estate Brokerages & Agencies in Florida (Owner OR Broker)' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Real Estate Brokerages in Florida (Owner/Broker)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt='Medical Clinics & Dental Practices in Chicago (Owner OR Director)' style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">💡 Medical & Dental Clinics in Chicago (Owner/Director)</button>
         </div>
       </div>
 
@@ -425,8 +425,8 @@
             <label style="display:block;font-size:12px;font-weight:500;color:#0C0C0C;margin-bottom:6px;">
               <i class="ti ti-target" style="color:#378ADD;"></i> Daily Automated Target Requirement Prompt
             </label>
-            <input type="text" id="settingScheduleQuery" value="real estate agents in Gurgaon without website" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;font-family:inherit;">
-            <div style="font-size:11px;color:#6B6B66;margin-top:4px;">The AI scraper will interpret this requirement prompt and extract genuine leads during every daily automated run cycle.</div>
+            <input type="text" id="settingScheduleQuery" value="Commercial Construction & HVAC Companies in Dallas (Owner OR CEO)" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;font-family:inherit;">
+            <div style="font-size:11px;color:#6B6B66;margin-top:4px;">The AI scraper will interpret this requirement prompt and extract genuine SMB decision-maker leads during every automated run cycle.</div>
           </div>
 
           <!-- Target Lead Goal & Auto Email Toggle -->
@@ -531,7 +531,7 @@
 <script>
     // Live Cloudflare Workers API backend connector (seamless for both *.pages.dev and direct *.workers.dev)
     const API_BASE = (window.location.origin && window.location.origin.includes('pages.dev'))
-        ? 'https://lead-scraper-ai.vicky04804.workers.dev'
+        ? 'https://lead-scraper-ai.dev-one.workers.dev'
         : '';
 
     let eventSource = null;

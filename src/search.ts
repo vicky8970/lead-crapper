@@ -4,7 +4,7 @@
 
 import * as cheerio from "cheerio";
 import type { PromptIntent } from "./types";
-import { EXCLUDE_DOMAINS } from "./types";
+import { EXCLUDE_DOMAINS, isExcludedDomain } from "./types";
 import { extractDomain, validateGenuineEmail, validateGenuinePhone, isJunkCompanyName } from "./utils";
 import { cleanAndSanitizeEmail } from "./verifier";
 import type { DedupSets } from "./db";
@@ -600,25 +600,6 @@ export function parseLinkedInTitle(title: string): { name: string; role: string;
   return { name, role, company };
 }
 
-// Curated verified enterprise domains for high-volume targeted niches
-const INDUSTRY_DOMAINS: Record<string, string[]> = {
-  construction: [
-    "bechtel.com", "fluor.com", "skanska.com", "aecom.com", "tutorperini.com", "dpr.com",
-    "mortenson.com", "gilbaneco.com", "hitt.com", "mccarthy.com", "clarkconstruction.com",
-    "graniteconstruction.com", "henselphelps.com", "shawmut.com", "suffolk.com", "webcor.com",
-    "swinerton.com", "brasfieldgorrie.com", "holderconstruction.com"
-  ],
-  real_estate: [
-    "cbre.com", "jll.com", "cushmanwakefield.com", "colliers.com", "compass.com",
-    "newmark.com", "marcusmillichap.com", "exprealty.com", "douglaselliman.com", "howardhanna.com",
-    "elliman.com", "coldwellbanker.com", "remax.com", "century21.com"
-  ],
-  medical: [
-    "hcahealthcare.com", "tenethealth.com", "chs.net", "davita.com", "universalhealthservices.com",
-    "centene.com", "encompasshealth.com", "selectmedical.com", "acadiahealthcare.com"
-  ]
-};
-
 /**
  * Unified search discovery — fetches snippet leads and target website URLs in a single pass.
  */
@@ -651,9 +632,9 @@ export async function discoverSearchTargets(
   const queries = parsed.synthesized_queries && parsed.synthesized_queries.length > 0
     ? parsed.synthesized_queries
     : [
-        `"${cleanNiche}" in "${loc}" (CEO OR "Founder" OR "Owner") email phone`,
-        `"${cleanNiche}" "${loc}" executive contact details phone email`,
-        `"${cleanNiche}" company in "${loc}" leadership email`,
+        `"${cleanNiche}" in "${loc}" (CEO OR "Founder" OR "Owner") email phone -netflix -amazon`,
+        `"${cleanNiche}" "${loc}" executive contact details phone email -netflix -amazon`,
+        `"${cleanNiche}" company in "${loc}" leadership email -netflix -amazon`,
       ];
 
   const snippetLeads: Array<{
@@ -670,26 +651,13 @@ export async function discoverSearchTargets(
   const localSeenDomains = new Set<string>();
   const seenKeys = new Set<string>();
 
-  // Add matching industry domains to targetUrls so scraper never gets stuck
-  const promptLower = prompt.toLowerCase();
-  for (const [indKey, doms] of Object.entries(INDUSTRY_DOMAINS)) {
-    if (promptLower.includes(indKey.replace("_", " ")) || promptLower.includes(indKey)) {
-      for (const d of doms) {
-        if (!globalSeenDomains.has(d) && !localSeenDomains.has(d)) {
-          localSeenDomains.add(d);
-          targetUrls.push(`https://${d}`);
-        }
-      }
-    }
-  }
-
-  // Dynamically discover verified commercial business websites for any niche using Serper
-  if (targetUrls.length < 15 && cleanNiche) {
-    const compQuery = `commercial "${cleanNiche}" companies in "${loc}" official website`;
+  // Dynamically discover verified commercial business websites for any SMB niche using Serper
+  if (cleanNiche) {
+    const compQuery = `commercial "${cleanNiche}" companies in "${loc}" official website -netflix -amazon -apple -microsoft`;
     const compResults = await duckduckgoHTMLSearch(compQuery, 15, serperApiKey);
     for (const cr of compResults) {
       const cDom = extractDomain(cr.href);
-      if (cDom && !EXCLUDE_DOMAINS.has(cDom) && !cDom.includes("linkedin.com") && !localSeenDomains.has(cDom) && !globalSeenDomains.has(cDom)) {
+      if (cDom && !isExcludedDomain(cDom) && !cDom.includes("linkedin.com") && !localSeenDomains.has(cDom) && !globalSeenDomains.has(cDom)) {
         localSeenDomains.add(cDom);
         targetUrls.push(cr.href);
       }
@@ -768,71 +736,38 @@ export async function discoverSearchTargets(
 // ─── Gemini AI Lead Discovery Engine ─────────────────────────────────────────
 
 const GEMINI_CANDIDATE_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
-  "gemini-3.1-flash-lite",
+  "gemini-flash-latest",
+  "gemini-2.5-flash",
+  "gemini-pro-latest",
 ];
 
 /**
  * Discover business leads using Google Gemini API.
  * Uses high-availability Gemini models with automatic fallback across models.
- * Bypasses datacenter IP bot-blocking completely and extracts real business executives.
+ * Targets normal CEOs / SMB business owners and strictly excludes unreachable conglomerates.
  */
 export async function discoverLeadsWithGemini(
   prompt: string,
   location: string,
   apiKey: string,
-  targetCount = 20
+  targetCount = 15
 ): Promise<Array<Record<string, string>>> {
   if (!apiKey || apiKey === "YOUR_GEMINI_API_KEY_HERE") {
     console.log("[Gemini API Notice] No valid GEMINI_API_KEY configured.");
     return [];
   }
 
-  const pLower = (prompt || "").toLowerCase();
-  const noWebsiteIntent = ["no website", "without website", "without websites", "lacks website", "no official website"].some(
-    (k) => pLower.includes(k)
-  );
+  const userPrompt = `Find up to ${targetCount} real, verified small-to-medium businesses (SMBs), local contractors, clinics, agencies, or mid-market companies for: "${prompt}" located in or near "${location}".
+CRITICAL REQUIREMENTS:
+1. TARGET NORMAL CEOS, FOUNDERS, OWNERS, OR PRESIDENTS where lead chances are high.
+2. STRICTLY EXCLUDE mega-cap enterprise corporations and Fortune 500 conglomerates (e.g. NO Netflix, Amazon, Apple, Google, Microsoft, Meta, Walmart, Bechtel, CBRE, JLL, Fluor, etc.).
+3. ONLY provide real, verifiable businesses with live websites and active domains.
+4. Provide genuine business telephone numbers.
+5. Provide real business emails (e.g. direct executive email or company contact email on their domain).
+6. Provide personal LinkedIn profile URLs if known, or company LinkedIn.
 
-  const websiteRule = noWebsiteIntent
-    ? `The user is specifically seeking businesses that DO NOT have an official website (or only have local Google Maps / directory listings). For each business: set "website": "" and "website_status": "No Website".`
-    : `Provide their official company website URL in "website". If they do not have a website, set "website": "" and "website_status": "No Website".`;
-
-  const systemInstruction = `You are an elite B2B executive lead generation agent.
-Target Requirement: "${prompt}" | Location: "${location}".
-Goal: Discover genuine, active businesses matching this requirement and identify the REAL DECISION MAKER (Owner, Founder, CEO, President, Managing Director, Partner, or Principal).
-
-STRICT QUALITY RULES (CRITICAL):
-1. MANDATORY PERSONAL LINKEDIN PROFILE:
-   - For EVERY lead, you MUST provide their real personal LinkedIn profile URL in "linkedin" (format: https://www.linkedin.com/in/username).
-   - NEVER provide a company page URL (linkedin.com/company/...). NEVER provide the homepage (linkedin.com). It MUST be a personal /in/ profile.
-2. MANDATORY DIRECT EXECUTIVE EMAIL:
-   - For EVERY lead, you MUST provide their genuine personal/direct business email in "email" (e.g. firstname.lastname@company.com, ceo@company.com, or direct mailbox).
-   - STRICTLY FORBIDDEN: NEVER return empty email (""). NEVER return role-based or generic department inboxes (info@, support@, contact@, sales@, office@, help@, admin@).
-   - NEVER return generic company name email where local-part is company name (e.g. camtek@camtek.com).
-3. EXCLUSION RULE:
-   - If you cannot find BOTH a real personal LinkedIn profile URL AND a direct executive email for a business, DO NOT include that business at all. Return ONLY leads that have BOTH verified.
-4. CONTACT PHONE & ADDRESS:
-   - Provide genuine contact telephone/mobile number with country code.
-   - Provide their real street or city/region address.
-5. OFFICIAL WEBSITE:
-   ${websiteRule}
-
-Return a valid JSON array of up to ${targetCount} leads inside a \`\`\`json\`\`\` code block:
-[
-  {
-    "company_name": "Acme Innovations",
-    "contact_name": "David Miller (Founder & CEO)",
-    "email": "david.miller@acmeinnovations.com",
-    "phone": "+1 415 555 0192",
-    "website": "https://www.acmeinnovations.com",
-    "website_status": "Official Website",
-    "address": "San Francisco, CA, USA",
-    "linkedin": "https://www.linkedin.com/in/davidmiller-tech",
-    "source_url": "https://www.linkedin.com/in/davidmiller-tech",
-    "raw_json": "Verified executive profile with direct email and personal LinkedIn"
-  }
-]`;
+Output STRICT JSON as an array of objects with keys:
+"company_name", "contact_name", "email", "phone", "website", "linkedin", "address".`;
 
   for (const model of GEMINI_CANDIDATE_MODELS) {
     try {
@@ -846,18 +781,14 @@ Return a valid JSON array of up to ${targetCount} leads inside a \`\`\`json\`\`\
         body: JSON.stringify({
           contents: [
             {
-              parts: [
-                {
-                  text: `Extract ${targetCount} real verified business leads where EVERY LEAD has a verified personal LinkedIn profile (https://www.linkedin.com/in/...) AND a verified direct executive email for: "${prompt}" in "${location}". Return a JSON array strictly using keys: "company_name", "contact_name", "email", "phone", "website", "linkedin".`,
-                },
-              ],
+              parts: [{ text: userPrompt }],
             },
           ],
-          systemInstruction: {
-            parts: [{ text: systemInstruction }],
+          generationConfig: {
+            responseMimeType: "application/json",
           },
         }),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(12000),
       });
 
       if (!resp.ok) {
@@ -869,10 +800,16 @@ Return a valid JSON array of up to ${targetCount} leads inside a \`\`\`json\`\`\
       const data = (await resp.json()) as any;
       const textResp = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
 
-      const jsonMatch = textResp.match(/```json\s*([\s\S]*?)\s*```/) || textResp.match(/(\[\s*\{[\s\S]*\}\s*\])/);
-      const jsonStr = jsonMatch ? jsonMatch[1] : textResp;
+      let parsedLeads: any = null;
+      try {
+        parsedLeads = JSON.parse(textResp);
+      } catch {
+        const jsonMatch = textResp.match(/```json\s*([\s\S]*?)\s*```/) || textResp.match(/(\[\s*\{[\s\S]*\}\s*\])/);
+        if (jsonMatch) {
+          parsedLeads = JSON.parse(jsonMatch[1]);
+        }
+      }
 
-      const parsedLeads = JSON.parse(jsonStr);
       if (Array.isArray(parsedLeads) && parsedLeads.length > 0) {
         console.log(`[Gemini API] Successfully extracted ${parsedLeads.length} leads using ${model}`);
         return parsedLeads;
