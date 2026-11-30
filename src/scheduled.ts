@@ -69,12 +69,16 @@ export async function handleScheduled(
   }
 
   // ─── Job 2: Email Outreach Batch ──────────────────────────────────────
+  // Send up to 5 emails per cron invocation (cron fires every 5 min).
+  // This drains the queue at ~60 emails/hour instead of 12/hour.
+  // Resend free tier allows 100 emails/day; paid tiers allow more.
   if (settings.auto_email_send) {
+    const batchSize = settings.email_delay_seconds >= 300 ? 5 : 3; // throttle if delay is long
     ctx.waitUntil(
-      processEmailSendBatch(env, 1)
+      processEmailSendBatch(env, batchSize)
         .then((count) => {
           if (count > 0) {
-            console.log(`[Cron] Sent ${count} outreach email(s).`);
+            console.log(`[Cron] Sent ${count} outreach email(s) (batch=${batchSize}).`);
           }
         })
         .catch((e) => {

@@ -19,6 +19,7 @@ import {
   manuallySendToLead,
   generateOutreachEmail,
   sendEmailSMTP,
+  processEmailSendBatch,
 } from "./email-agent";
 import { handleScheduled } from "./scheduled";
 
@@ -299,7 +300,70 @@ app.post("/api/email/pause", async (c) => {
 
 app.post("/api/email/resume", async (c) => {
   await saveSettings(c.env.DB, { ...(await loadSettings(c.env.DB)), auto_email_send: true });
-  return c.json({ status: "resumed" });
+  return c.json({ status: "resumed", message: "Auto email send enabled. Cron will process 5 emails every 5 minutes." });
+});
+
+// ─── Force drain email queue (sends up to 20 emails immediately on demand) ──
+app.post("/api/email/drain-queue", async (c) => {
+  const settings = await loadSettings(c.env.DB);
+  if (!settings.auto_email_send) {
+    return c.json({ error: "Auto email send is disabled. Enable it first via /api/email/resume" }, 403);
+  }
+
+  let body: any = {};
+  try { body = await c.req.json(); } catch {}
+  const batchSize = Math.min(parseInt(body.batch_size || "20", 10), 50);
+
+  c.executionCtx.waitUntil(
+    processEmailSendBatch(c.env, batchSize)
+      .then((count) => {
+        console.log(`[Drain] Dispatched ${count} emails (batch=${batchSize}).`);
+      })
+      .catch((e) => {
+        console.error("[Drain] Error:", e);
+      })
+  );
+
+  return c.json({
+    status: "draining",
+    message: `Dispatching up to ${batchSize} emails from the queue now. Check /api/email/status for progress.`,
+    batch_size: batchSize,
+  });
+});
+
+// ─── Cleanup invalid email suppression records and purge fake emails ────────
+app.all("/api/email/cleanup", async (c) => {
+  try {
+    // 1. Clear emails in leads that were marked invalid or failed
+    const updateRes = await c.env.DB.prepare(`
+      UPDATE leads 
+      SET email = NULL 
+      WHERE email IN (
+        SELECT lead_email FROM email_campaigns 
+        WHERE status IN ('invalid_mailbox', 'invalid_domain', 'failed')
+      )
+      OR email LIKE '%bptp.com%' 
+      OR email LIKE '%habitatrealty.in%' 
+      OR email LIKE '%urbanestates.co.in%' 
+      OR email LIKE '%apexadvisors.in%' 
+      OR email LIKE '%karimhoteldelhi.com%'
+    `).run();
+
+    // 2. Delete non-sent suppression rows from email_campaigns
+    const deleteRes = await c.env.DB.prepare(`
+      DELETE FROM email_campaigns 
+      WHERE status IN ('invalid_mailbox', 'invalid_domain', 'failed')
+    `).run();
+
+    return c.json({
+      status: "success",
+      purged_campaign_rows: deleteRes.meta?.changes ?? 0,
+      cleared_leads: updateRes.meta?.changes ?? 0,
+      message: "Successfully cleaned invalid/failed email campaign rows and purged fake emails from leads."
+    });
+  } catch (err: any) {
+    return c.json({ status: "error", error: err?.message || String(err) }, 500);
+  }
 });
 
 // ─── Auto Scraper Endpoints ─────────────────────────────────────────────────

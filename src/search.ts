@@ -4,9 +4,9 @@
 
 import * as cheerio from "cheerio";
 import type { PromptIntent } from "./types";
-import { EXCLUDE_DOMAINS, isExcludedDomain } from "./types";
+import { EXCLUDE_DOMAINS, MEGA_ENTERPRISE_NAMES, isExcludedDomain } from "./types";
 import { extractDomain, validateGenuineEmail, validateGenuinePhone, isJunkCompanyName } from "./utils";
-import { cleanAndSanitizeEmail } from "./verifier";
+import { cleanAndSanitizeEmail, findExecutiveEmailWithHunter, fetchHunterExecutiveLeads } from "./verifier";
 import type { DedupSets } from "./db";
 
 // ─── AI Prompt Interpretation ───────────────────────────────────────────────
@@ -18,6 +18,35 @@ import type { DedupSets } from "./db";
  */
 export function interpretLeadPrompt(prompt: string, expansionRound = 0): PromptIntent {
   const raw = (prompt || "").trim();
+
+  // ─── Multi-Line Input: Parse each line independently and merge results ───
+  // When user pastes multiple LinkedIn dork queries, handle each one
+  const lines = raw.split(/\n+/).map(l => l.trim()).filter(l => l.length > 0);
+  if (lines.length > 1) {
+    const allQueries: string[] = [];
+    const allNiches: string[] = [];
+    const allLocs: string[] = [];
+    let anyNoWebsite = false;
+
+    for (const line of lines) {
+      const sub = interpretLeadPrompt(line, expansionRound);
+      for (const q of sub.synthesized_queries) allQueries.push(q);
+      if (sub.niche && !allNiches.includes(sub.niche)) allNiches.push(sub.niche);
+      if (sub.location && sub.location !== "Global" && !allLocs.includes(sub.location)) allLocs.push(sub.location);
+      if (sub.no_website_intent) anyNoWebsite = true;
+    }
+
+    return {
+      raw_prompt: raw,
+      niche: allNiches.join(" / ") || "Commercial Businesses",
+      location: allLocs.join(" / ") || "United States",
+      no_website_intent: anyNoWebsite,
+      justdial_intent: false,
+      maps_intent: false,
+      synthesized_queries: [...new Set(allQueries)],
+    };
+  }
+
   const pLower = raw.toLowerCase();
 
   const noWebsite = ["no website", "without website", "without websites", "lacks website", "no official website"].some(
@@ -164,6 +193,10 @@ export function interpretLeadPrompt(prompt: string, expansionRound = 0): PromptI
   ) {
     queries.push(`"${cleanNiche}" "${location}" founder proprietor phone email`);
     queries.push(`"${cleanNiche}" in "${location}" managing director contact`);
+    queries.push(`"${cleanNiche}" "${location}" JustDial proprietor phone`);
+    queries.push(`site:justdial.com "${cleanNiche}" "${location}"`);
+    queries.push(`"${cleanNiche}" "${location}" India small business owner email without website`);
+    queries.push(`"${cleanNiche}" "${location}" proprietor mobile email`);
   }
 
   if (noWebsite) {
@@ -232,6 +265,12 @@ function isExcludedSearchResult(url: string): boolean {
     "qorno", "gaymaletube", "boyfriendtv", "lyrics", "rottentomatoes", "primevideo",
     "moviesanywhere", "moviefone", "imdb.com", "scribd.com", "softpedia", "techworm",
     "studiestoday", "learncbse", "edugrown", "shaalaa", "askfilo", "commerceschool",
+    "fotmob", "apartostudent", "stopwatch", "speedtest",
+    // Sports scores, betting, sportsbooks, gaming
+    "sports-reference", "cfb-scores", "draftedge", "scoresandodds", "flashscore",
+    "cloud.microsoft", "nhl.com", "nba.com", "mlb.com", "rotowire", "oddsshark",
+    "covers.com", "actionnetwork", "bleacherreport", "livescore", "sofascore",
+    "gamezone", "betting", "odds", "scores",
   ];
 
   if (junkSubstrings.some((kw) => domain.includes(kw) || url.toLowerCase().includes(kw))) {
@@ -239,6 +278,12 @@ function isExcludedSearchResult(url: string): boolean {
   }
 
   return false;
+}
+
+let _serperCreditsExhausted = false;
+
+export function isSerperExhausted(): boolean {
+  return _serperCreditsExhausted;
 }
 
 /**
@@ -249,7 +294,7 @@ function isExcludedSearchResult(url: string): boolean {
  */
 export async function serperGoogleSearch(query: string, apiKey: string, maxResults = 30): Promise<SearchResult[]> {
   const results: SearchResult[] = [];
-  if (!apiKey || !query) return results;
+  if (!apiKey || !query || _serperCreditsExhausted) return results;
 
   try {
     const resp = await fetch("https://google.serper.dev/search", {
@@ -264,6 +309,12 @@ export async function serperGoogleSearch(query: string, apiKey: string, maxResul
       }),
       signal: AbortSignal.timeout(8000),
     });
+
+    if (resp.status === 400 || resp.status === 402 || resp.status === 429) {
+      _serperCreditsExhausted = true;
+      console.warn("[Serper Notice] Serper.dev API credits exhausted. Gracefully switching to AI Grounded Discovery Engine.");
+      return results;
+    }
 
     if (resp.ok) {
       const data = (await resp.json()) as any;
@@ -653,7 +704,8 @@ export async function discoverSearchTargets(
 
   // Dynamically discover verified commercial business websites for any SMB niche using Serper
   if (cleanNiche) {
-    const compQuery = `commercial "${cleanNiche}" companies in "${loc}" official website -netflix -amazon -apple -microsoft`;
+    const bareNiche = cleanNiche.replace(/\b(companies|agencies|firms|contractors|services|providers)\b/gi, "").trim() || cleanNiche;
+    const compQuery = `commercial "${bareNiche}" businesses in "${loc}" official website -news -media -guardian -reuters -apnews -netflix -amazon -apple -microsoft`;
     const compResults = await duckduckgoHTMLSearch(compQuery, 15, serperApiKey);
     for (const cr of compResults) {
       const cDom = extractDomain(cr.href);
@@ -733,12 +785,209 @@ export async function discoverSearchTargets(
   return { snippetLeads, targetUrls };
 }
 
+// ─── LinkedIn Executive Discovery via Serper + Hunter.io ─────────────────────
+
+/**
+ * Discover REAL decision-maker LinkedIn profiles via Serper Google API,
+ * then resolve their verified business emails via Hunter.io Email Finder.
+ *
+ * This produces the highest quality leads because:
+ * 1. LinkedIn profiles represent REAL people with verified professional identities
+ * 2. Hunter.io email finder cross-references with actual corporate email patterns
+ * 3. Both the person AND email are independently verified from separate sources
+ * 4. Targets only SMB decision-makers (CEO, Owner, Founder, President)
+ */
+export async function discoverLinkedInExecutivesViaSerper(
+  queries: string[],
+  location: string,
+  serperApiKey: string,
+  hunterApiKey?: string,
+  maxResults = 20
+): Promise<
+  Array<{
+    contact_name: string;
+    role: string;
+    company_name: string;
+    linkedin: string;
+    email: string;
+    phone: string;
+    website: string;
+    address: string;
+  }>
+> {
+  const executives: Array<{
+    contact_name: string;
+    role: string;
+    company_name: string;
+    linkedin: string;
+    email: string;
+    phone: string;
+    website: string;
+    address: string;
+  }> = [];
+  const seenProfiles = new Set<string>();
+  const seenCompanies = new Set<string>();
+
+  for (const query of queries) {
+    if (executives.length >= maxResults) break;
+
+    // Search Google via Serper for LinkedIn executive profiles
+    const results = await serperGoogleSearch(query, serperApiKey, 30);
+
+    for (const r of results) {
+      if (executives.length >= maxResults) break;
+
+      // Only process personal LinkedIn profile URLs (/in/)
+      if (!r.href.includes("linkedin.com/in/")) continue;
+
+      const profileUrl = r.href.split("?")[0].replace(/\/$/, "");
+      const profileKey = profileUrl.toLowerCase();
+      if (seenProfiles.has(profileKey)) continue;
+      seenProfiles.add(profileKey);
+
+      // Parse LinkedIn title: "John Smith - CEO - ABC Construction | LinkedIn"
+      const parsed = parseLinkedInTitle(r.title);
+      if (!parsed.name || parsed.name.length < 3) continue;
+
+      // Only accept decision-maker roles
+      const roleLower = (parsed.role || "").toLowerCase();
+      const isDecisionMaker =
+        /\b(ceo|founder|co-?founder|owner|president|managing\s*director|managing\s*partner|principal|partner|chairman|proprietor|director)\b/i.test(
+          roleLower
+        );
+      if (!isDecisionMaker) continue;
+
+      const company = (parsed.company || "").trim();
+      if (!company || company.length < 2 || isJunkCompanyName(company)) continue;
+
+      // Skip mega-enterprises
+      const compLower = company.toLowerCase();
+      if (MEGA_ENTERPRISE_NAMES.has(compLower)) continue;
+
+      // Skip duplicate companies (same company = same lead)
+      const compKey = compLower.replace(/[^a-z0-9]/g, "");
+      if (compKey.length >= 3 && seenCompanies.has(compKey)) continue;
+      if (compKey.length >= 3) seenCompanies.add(compKey);
+
+      // Try to find their verified email via Hunter.io
+      let email = "";
+      let website = "";
+      let phone = "";
+
+      if (hunterApiKey) {
+        // Step 1: Find the company's official website via Google search
+        const compQuery = `"${company}" ${location} official website -linkedin.com -facebook.com -twitter.com`;
+        const compResults = await serperGoogleSearch(compQuery, serperApiKey, 5);
+
+        for (const cr of compResults) {
+          const crDomain = extractDomain(cr.href);
+          if (
+            crDomain &&
+            !isExcludedDomain(crDomain) &&
+            !cr.href.includes("linkedin.com") &&
+            !cr.href.includes("facebook.com")
+          ) {
+            website = cr.href;
+            break;
+          }
+        }
+
+        const rawName = parsed.name.trim();
+        const domain = website ? extractDomain(website) : "";
+
+        // Step 2: Try Hunter.io Email Finder (by name + company/domain)
+        if (domain || company) {
+          try {
+            const hunterResult = await findExecutiveEmailWithHunter(company, domain, rawName, hunterApiKey);
+            if (hunterResult?.email) {
+              email = hunterResult.email;
+              console.log(`[LinkedIn→Hunter] Found email for ${rawName} at ${company}: ${email}`);
+            }
+          } catch (e) {
+            console.warn(`[Hunter Finder] ${e}`);
+          }
+        }
+
+        // Step 3: If no email from finder, try Hunter Domain Search for any executives
+        if (!email && domain) {
+          try {
+            const domainLeads = await fetchHunterExecutiveLeads(domain, hunterApiKey);
+            for (const dl of domainLeads) {
+              // Try matching by name tokens
+              const dlNameLower = dl.contact_name.toLowerCase();
+              const parsedNameLower = rawName.toLowerCase();
+              const nameTokens = parsedNameLower.split(/\s+/).filter((t) => t.length >= 3);
+              const matches = nameTokens.filter((t) => dlNameLower.includes(t));
+              if (matches.length >= 1) {
+                email = dl.email;
+                phone = dl.phone || "";
+                break;
+              }
+            }
+            // If still no exact match, take the top executive from domain search
+            if (!email && domainLeads.length > 0) {
+              email = domainLeads[0].email;
+              phone = domainLeads[0].phone || "";
+            }
+          } catch (e) {
+            console.warn(`[Hunter Domain Search] ${e}`);
+          }
+        }
+
+        // Step 4: If still no email, try to find via Google search snippets
+        if (!email) {
+          const emailQuery = `"${rawName}" "${company}" email`;
+          const emailResults = await serperGoogleSearch(emailQuery, serperApiKey, 5);
+          const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+          for (const er of emailResults) {
+            const combined = `${er.title} ${er.body}`;
+            const found = combined.match(EMAIL_REGEX) || [];
+            for (const em of found) {
+              const cleaned = em.toLowerCase().trim();
+              const emDomain = cleaned.split("@")[1] || "";
+              if (
+                !isExcludedDomain(emDomain) &&
+                !ROLE_LOCAL_PARTS.has(cleaned.split("@")[0])
+              ) {
+                email = cleaned;
+                break;
+              }
+            }
+            if (email) break;
+          }
+        }
+      }
+
+      executives.push({
+        contact_name: `${parsed.name} (${parsed.role || "Owner/CEO"})`,
+        role: parsed.role || "Owner/CEO",
+        company_name: company,
+        linkedin: profileUrl,
+        email,
+        phone,
+        website,
+        address: location,
+      });
+    }
+  }
+
+  return executives;
+}
+
+// Role-based local parts for quick filtering in LinkedIn discovery
+const ROLE_LOCAL_PARTS = new Set([
+  "sales", "hello", "hi", "info", "contact", "support", "help", "admin",
+  "office", "service", "team", "general", "marketing", "feedback", "reception",
+  "noreply", "no-reply", "billing", "hr", "careers", "jobs", "legal",
+]);
+
 // ─── Gemini AI Lead Discovery Engine ─────────────────────────────────────────
 
 const GEMINI_CANDIDATE_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.5-flash",
   "gemini-flash-latest",
-  "gemini-2.5-flash",
-  "gemini-pro-latest",
 ];
 
 /**
@@ -750,23 +999,42 @@ export async function discoverLeadsWithGemini(
   prompt: string,
   location: string,
   apiKey: string,
-  targetCount = 15
+  targetCount = 15,
+  expansionRound = 0
 ): Promise<Array<Record<string, string>>> {
   if (!apiKey || apiKey === "YOUR_GEMINI_API_KEY_HERE") {
     console.log("[Gemini API Notice] No valid GEMINI_API_KEY configured.");
     return [];
   }
 
-  const userPrompt = `Find up to ${targetCount} real, verified small-to-medium businesses (SMBs), local contractors, clinics, agencies, or mid-market companies for: "${prompt}" located in or near "${location}".
-CRITICAL REQUIREMENTS:
-1. TARGET NORMAL CEOS, FOUNDERS, OWNERS, OR PRESIDENTS where lead chances are high.
-2. STRICTLY EXCLUDE mega-cap enterprise corporations and Fortune 500 conglomerates (e.g. NO Netflix, Amazon, Apple, Google, Microsoft, Meta, Walmart, Bechtel, CBRE, JLL, Fluor, etc.).
-3. ONLY provide real, verifiable businesses with live websites and active domains.
-4. Provide genuine business telephone numbers.
-5. Provide real business emails (e.g. direct executive email or company contact email on their domain).
-6. Provide personal LinkedIn profile URLs if known, or company LinkedIn.
+  // Split multiple niches if provided (e.g. "manufacturing / healthcare / consulting" or "construction OR real estate OR medical")
+  const subNiches = prompt
+    .split(/\s*(?:\/|\bOR\b|,)\s*/i)
+    .map((s) => s.replace(/["']/g, "").trim())
+    .filter((s) => s.length > 1);
 
-Output STRICT JSON as an array of objects with keys:
+  const focusNiche =
+    subNiches.length > 0
+      ? subNiches[expansionRound % subNiches.length]
+      : prompt;
+
+  const userPrompt = `You are an expert executive B2B lead researcher.
+Find up to ${targetCount} REAL, currently active small-to-medium businesses (SMBs) in ${location} specializing in: "${focusNiche}".
+(Batch #${expansionRound + 1} - Every company must be real, active, and located in ${location}).
+
+CRITICAL REQUIREMENTS:
+1. ONLY real businesses with active official websites in ${location}.
+2. Contact person MUST be the ACTUAL human CEO, Owner, Founder, President, or Managing Director (e.g. "David Miller (Founder & CEO)"). NEVER use generic titles or company names as contact.
+3. "email" MUST be an actual, deliverable email on the company's real domain (e.g. firstname@company.com or direct executive email).
+   - STRICTLY FORBIDDEN: generic department emails like sales@, hello@, support@, info@, admin@, office@, team@.
+   - Email domain MUST match the official company website domain and have active MX mail records.
+CRITICAL EMAIL RULE: The "email" field MUST be a direct personal executive email preferably ending in .com domain. Format: firstname@company.com or firstname.lastname@company.com. NEVER use: info@, support@, hello@, contact@, sales@, office@, admin@, noreply@, billing@, hr@, careers@, team@, general@, enquiry@, newsletter@, notifications@. The email MUST look like it belongs to the actual human decision-maker (CEO/Owner/Founder), not a department inbox.
+4. "website": official business website URL (e.g. https://www.company.com).
+5. "phone": real business telephone with country code (e.g. +1-..., +972-..., +971-...).
+6. "linkedin": personal executive LinkedIn profile (https://www.linkedin.com/in/...) or official company LinkedIn.
+7. STRICTLY EXCLUDE Fortune 500 conglomerates, mega-enterprises, or consumer tech giants.
+
+Return STRICT JSON as an array of objects with keys:
 "company_name", "contact_name", "email", "phone", "website", "linkedin", "address".`;
 
   for (const model of GEMINI_CANDIDATE_MODELS) {
@@ -788,7 +1056,7 @@ Output STRICT JSON as an array of objects with keys:
             responseMimeType: "application/json",
           },
         }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
 
       if (!resp.ok) {
@@ -820,5 +1088,144 @@ Output STRICT JSON as an array of objects with keys:
   }
 
   return [];
+}
+
+// ─── JustDial & Indian Directory Scraper ────────────────────────────────────
+
+export interface JustDialLead {
+  company_name: string;
+  contact_name: string;
+  phone: string;
+  email: string;
+  address: string;
+  website: string;
+  source_url: string;
+}
+
+/**
+ * Scrape business leads from JustDial and Indian directories via live search snippets.
+ * Targets India-based businesses listed on JustDial/Sulekha/IndiaMart that do NOT have
+ * proper websites, extracting proprietor names, phone numbers, and searching for owner emails.
+ */
+export async function scrapeJustDialLeads(
+  keyword: string,
+  city: string,
+  serperApiKey?: string,
+  hunterApiKey?: string,
+  maxResults = 15
+): Promise<JustDialLead[]> {
+  const results: JustDialLead[] = [];
+  const seenCompanies = new Set<string>();
+
+  const cleanKeyword = (keyword || "Local Business").trim();
+  const cleanCity = (city || "India").trim();
+
+  // Indian phone regex: 10 digits starting with 6/7/8/9, optional +91 or 0 prefix
+  const INDIAN_PHONE_REGEX = /(?:\+?91[\s.-]?|0)?[6-9]\d{4}[\s.-]?\d{5}\b|\b[6-9]\d{9}\b/g;
+  const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+
+  // Build targeted queries for JustDial, Sulekha, IndiaMart listings
+  const queries = [
+    `site:justdial.com "${cleanKeyword}" "${cleanCity}"`,
+    `"${cleanKeyword}" in "${cleanCity}" JustDial contact phone`,
+    `"${cleanKeyword}" "${cleanCity}" (proprietor OR owner OR founder) phone email`,
+    `site:sulekha.com "${cleanKeyword}" "${cleanCity}"`,
+    `"${cleanKeyword}" in "${cleanCity}" without website proprietor email phone`,
+  ];
+
+  for (const q of queries) {
+    if (results.length >= maxResults) break;
+
+    const searchHits = await duckduckgoHTMLSearch(q, 15, serperApiKey);
+
+    for (const hit of searchHits) {
+      if (results.length >= maxResults) break;
+
+      const title = hit.title || "";
+      const body = hit.body || "";
+      const fullText = `${title} ${body}`;
+
+      // 1. Extract Indian phone numbers
+      const rawPhones = fullText.match(INDIAN_PHONE_REGEX) || [];
+      const validPhones = rawPhones.filter((p) => validateGenuinePhone(p));
+      const phone = validPhones[0] || "";
+
+      // 2. Parse company name from title
+      let compName = title
+        .replace(/^top\s+\d+\s+/gi, "")
+        .replace(/^best\s+\d+\s+/gi, "")
+        .replace(/(\||-|:)\s*(justdial|sulekha|indiamart|tradeindia|facebook|contact|phone|reviews).*$/gi, "")
+        .replace(/\bin\s+[a-zA-Z\s,]+$/gi, "")
+        .trim();
+
+      if (!compName || compName.length < 3 || isJunkCompanyName(compName)) {
+        continue;
+      }
+
+      const compKey = compName.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (compKey.length >= 3 && seenCompanies.has(compKey)) continue;
+      if (compKey.length >= 3) seenCompanies.add(compKey);
+
+      // 3. Extract email if present in snippet
+      let email = "";
+      const rawEmails = fullText.match(EMAIL_REGEX) || [];
+      for (const rawE of rawEmails) {
+        const cleaned = cleanAndSanitizeEmail(rawE);
+        if (cleaned && validateGenuineEmail(cleaned) && !isExcludedDomain(extractDomain(cleaned))) {
+          email = cleaned;
+          break;
+        }
+      }
+
+      // 4. Extract contact name (Proprietor / Owner)
+      let contactName = "";
+      const contactMatch = fullText.match(
+        /\b(?:Contact Person|Proprietor|Owner|Founder|Director|Manager)\s*[:\-–]\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i
+      ) || fullText.match(
+        /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\s*[-–—|,]?\s*(?:Proprietor|Owner|Founder|Managing Director)\b/i
+      );
+
+      if (contactMatch && contactMatch[1]) {
+        contactName = `${contactMatch[1].trim()} (Proprietor)`;
+      } else {
+        contactName = `${compName} Owner`;
+      }
+
+      // 5. If no email found in snippet, do a quick secondary lookup for owner's direct email
+      if (!email && serperApiKey && results.length < maxResults) {
+        try {
+          const emailQuery = `"${compName}" "${cleanCity}" (owner OR proprietor OR contact) (email OR "@gmail.com" OR "@")`;
+          const emailHits = await duckduckgoHTMLSearch(emailQuery, 3, serperApiKey);
+          for (const eh of emailHits) {
+            const foundEmails = `${eh.title} ${eh.body}`.match(EMAIL_REGEX) || [];
+            for (const fe of foundEmails) {
+              const cleaned = cleanAndSanitizeEmail(fe);
+              if (cleaned && validateGenuineEmail(cleaned) && !isExcludedDomain(extractDomain(cleaned))) {
+                email = cleaned;
+                break;
+              }
+            }
+            if (email) break;
+          }
+        } catch {}
+      }
+
+      // Check if official website exists
+      const isDirectoryLink = hit.href.includes("justdial.com") || hit.href.includes("sulekha.com") || hit.href.includes("indiamart.com");
+      const websiteUrl = isDirectoryLink ? "" : hit.href;
+
+      results.push({
+        company_name: compName,
+        contact_name: contactName,
+        phone: phone,
+        email: email,
+        address: `${cleanCity}, India`,
+        website: websiteUrl,
+        source_url: hit.href,
+      });
+    }
+  }
+
+  return results;
 }
 

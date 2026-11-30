@@ -7,9 +7,9 @@
 // Each cron invocation sends 1 email and checks for 1 batch of replies.
 
 import type { Env } from "../env.d";
-import { checkMxRecords, validateGenuineEmail } from "./utils";
+import { checkMxRecords, validateGenuineEmail, loadSettings } from "./utils";
 import { checkMailboxViaSmtp } from "./verifier";
-import { sendViaResend } from "./resend";
+import { sendViaResend, sendClientReplyNotification } from "./resend";
 
 // ─── Plain Text Email Generator ─────────────────────────────────────────────
 // Plain text cold emails land in Primary inbox. HTML templates go to Promotions/Spam.
@@ -315,12 +315,7 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
       const hasMx = await checkMxRecords(leadEmail);
       if (!hasMx) {
         console.warn(`[Email Agent] Skipping ${leadEmail} — Domain has no valid MX records.`);
-        await env.DB.prepare(
-          `INSERT INTO email_campaigns (lead_id, lead_email, company_name, contact_name, message_id, subject, status, sent_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'invalid_domain', datetime('now'))`
-        )
-          .bind(lead.id, leadEmail, lead.company_name || "", lead.contact_name || "", msgId, subject)
-          .run();
+        await env.DB.prepare("UPDATE leads SET email = NULL WHERE id = ?").bind(lead.id).run();
         continue;
       }
 
@@ -329,12 +324,7 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
       const mailboxCheck = await checkMailboxViaSmtp(leadEmail, domain);
       if (!mailboxCheck.exists) {
         console.warn(`[Email Agent] Suppressing ${leadEmail} — Mailbox does not exist (${mailboxCheck.reason}). Skipped to prevent bounce.`);
-        await env.DB.prepare(
-          `INSERT INTO email_campaigns (lead_id, lead_email, company_name, contact_name, message_id, subject, status, sent_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'invalid_mailbox', datetime('now'))`
-        )
-          .bind(lead.id, leadEmail, lead.company_name || "", lead.contact_name || "", msgId, subject)
-          .run();
+        await env.DB.prepare("UPDATE leads SET email = NULL WHERE id = ?").bind(lead.id).run();
         continue;
       }
 
@@ -380,6 +370,7 @@ export async function processEmailSendBatch(env: Env, batchSize = 5): Promise<nu
  * Get email agent status for the dashboard.
  */
 export async function getAgentStatus(env: Env): Promise<Record<string, any>> {
+  const settings = await loadSettings(env.DB);
   const totalSent = await env.DB.prepare("SELECT COUNT(*) as cnt FROM email_campaigns WHERE status = 'sent'").first<{
     cnt: number;
   }>();
@@ -389,9 +380,10 @@ export async function getAgentStatus(env: Env): Promise<Record<string, any>> {
   ).first<{ cnt: number }>();
 
   return {
-    sender_running: true,
+    sender_running: Boolean(settings.auto_email_send),
     monitor_running: true,
-    paused: false,
+    paused: !settings.auto_email_send,
+    status: settings.auto_email_send ? "active" : "paused",
     total_sent: totalSent?.cnt || 0,
     total_replies: totalReplies?.cnt || 0,
     queue_size: queueSize?.cnt || 0,
@@ -406,7 +398,7 @@ export async function getAgentStatus(env: Env): Promise<Record<string, any>> {
 export async function getCampaigns(env: Env, limit = 100): Promise<any[]> {
   const result = await env.DB.prepare(
     `SELECT id, lead_email, company_name, contact_name, subject, status, sent_at, reply_detected_at, reply_snippet
-     FROM email_campaigns ORDER BY sent_at DESC LIMIT ?`
+     FROM email_campaigns WHERE status = 'sent' ORDER BY sent_at DESC LIMIT ?`
   )
     .bind(limit)
     .all();

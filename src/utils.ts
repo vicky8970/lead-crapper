@@ -177,7 +177,7 @@ export function cleanCompanyName(
 
 // ─── Lead Quality Validation ────────────────────────────────────────────────
 
-import { isQuickValidBusinessEmail, cleanAndSanitizeEmail } from "./verifier";
+import { isQuickValidBusinessEmail, cleanAndSanitizeEmail, isRoleOrDepartmentInbox, isStrictPersonalEmail } from "./verifier";
 
 /**
  * Validate that an email is genuine, RFC compliant, non-role-based, and non-placeholder.
@@ -252,11 +252,66 @@ export function validateLinkedInProfileUrl(url: string | undefined | null): bool
 }
 
 /**
+ * Check if a contact name is a fake placeholder, generic company role, or synthetic title.
+ * Strictly rejects:
+ * - Synthetic fallbacks: "FotMob Owner/Executive", "aparto Owner/Executive", "Company Owner/CEO"
+ * - Bare roles: "Executive", "Owner", "CEO", "Founder", "President", "Director", "Admin", "Team"
+ * - Company names mirrored as contact names
+ * - Single-word non-names or numeric strings
+ */
+export function isFakeOrGenericContactName(name: string | undefined | null, companyName?: string): boolean {
+  if (!name || typeof name !== "string") return true;
+  const clean = name.trim();
+  if (clean.length < 3) return true;
+
+  const lower = clean.toLowerCase();
+
+  // 1. Reject synthetic patterns like "XYZ Owner/Executive", "XYZ Owner/CEO", "XYZ Executive"
+  if (/owner\/executive/i.test(lower) || /owner\/ceo/i.test(lower) || /owner\/founder/i.test(lower) || /owner\/director/i.test(lower)) {
+    const prefix = clean.replace(/\s*\(?Owner\/(?:Executive|CEO|Founder|Director)\)?$/i, "").trim();
+    if (!prefix || prefix.split(/\s+/).length < 2) return true;
+    if (companyName && prefix.toLowerCase() === companyName.toLowerCase().trim()) return true;
+  }
+
+  // 2. Reject if contact name is literally the company name
+  if (companyName) {
+    const compClean = companyName.toLowerCase().trim();
+    if (
+      lower === compClean ||
+      lower.startsWith(`${compClean} `) ||
+      lower.endsWith(` ${compClean}`)
+    ) {
+      return true;
+    }
+  }
+
+  // 3. Reject bare generic titles without a person's name
+  const genericWords = new Set([
+    "executive", "owner", "ceo", "founder", "president", "director", "managing director",
+    "business owner", "admin", "contact", "support", "team", "manager", "staff", "user",
+    "guest", "anonymous", "n/a", "unknown", "lead", "info", "member", "partner", "principal",
+    "executive business", "business contact", "commercial business"
+  ]);
+  if (genericWords.has(lower)) return true;
+
+  // 4. Strip role suffix like " (CEO)" or " (Owner)" or " (Founder)" to inspect actual person's name
+  const nameOnly = clean.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (nameOnly.length < 3) return true;
+  if (genericWords.has(nameOnly.toLowerCase())) return true;
+
+  // 5. Must not contain numbers
+  if (/\d/.test(nameOnly)) return true;
+
+  return false;
+}
+
+/**
  * Strict genuine executive lead validation — MANDATORY:
  * 1. Must have a genuine, validated executive email (RFC, live MX records, non-role, non-junk).
- * 2. Must have a genuine, validated personal executive LinkedIn profile URL (https://linkedin.com/in/...).
+ * 2. Must have a genuine human decision-maker contact name (rejects synthetic/generic placeholders).
  * 3. Company name must be valid and non-junk.
  * 4. Email local-part must not simply mirror the company name (drops generic company@company.com).
+ * 5. Must have either a valid LinkedIn profile, a verified website, or a valid phone number.
  */
 export function isStrictGenuineLead(row: Record<string, string>): boolean {
   const compName = (row.company_name || "").trim();
@@ -269,11 +324,19 @@ export function isStrictGenuineLead(row: Record<string, string>): boolean {
   // 1. Company Name must be valid and non-junk
   if (!compName || isJunkCompanyName(compName) || compName.length < 2) return false;
 
-  // 2. Email is 100% MANDATORY and must be genuine
+  // 2. Email is 100% MANDATORY and must be genuine (RFC, live MX, non-role inbox)
   if (!email || !validateGenuineEmail(email)) return false;
 
-  // 3. Contact name must be present
-  if (!contact || contact.toLowerCase() === "executive" || contact.length < 2) return false;
+  // 2b. Strictly reject generic role/bot/department inboxes
+  const atPos = email.indexOf("@");
+  if (atPos > 0) {
+    const lp = email.substring(0, atPos).toLowerCase();
+    const dom = email.substring(atPos + 1).toLowerCase();
+    if (isRoleOrDepartmentInbox(lp, dom)) return false;
+  }
+
+  // 3. Contact name MUST be a genuine human decision-maker (NOT "FotMob Owner/Executive" or "Executive")
+  if (!contact || isFakeOrGenericContactName(contact, compName)) return false;
 
   // 4. Personal LinkedIn profile: if provided, check validity
   const effectiveLinkedIn = linkedin || (sourceUrl.includes("linkedin.com/in/") ? sourceUrl : "");
@@ -300,9 +363,44 @@ export function isStrictGenuineLead(row: Record<string, string>): boolean {
   const srcDomain = extractDomain(sourceUrl);
   const webDomain = extractDomain(website);
   const isLinkedInSource = sourceUrl.includes("linkedin.com/in/") || srcDomain === "linkedin.com";
+  const isDirectorySource =
+    sourceUrl.includes("justdial.com") ||
+    sourceUrl.includes("sulekha.com") ||
+    sourceUrl.includes("indiamart.com") ||
+    srcDomain === "justdial.com" ||
+    srcDomain === "sulekha.com" ||
+    srcDomain === "indiamart.com";
 
-  if (!isLinkedInSource && isExcludedDomain(srcDomain)) return false;
-  if (webDomain && webDomain !== "linkedin.com" && isExcludedDomain(webDomain)) return false;
+  if (!isLinkedInSource && !isDirectorySource && isExcludedDomain(srcDomain)) return false;
+  if (webDomain && webDomain !== "linkedin.com" && !isDirectorySource && isExcludedDomain(webDomain)) return false;
+
+  return true;
+}
+
+/**
+ * Validate an Indian directory lead (JustDial, Sulekha, IndiaMart, Google Maps India).
+ * Indian small businesses listed on directories often have a verified direct mobile/proprietor phone number.
+ * If email is present, it must be genuine. If email is not yet found, phone + business name qualifies it.
+ */
+export function isValidIndiaDirectoryLead(row: Record<string, string>): boolean {
+  const compName = (row.company_name || "").trim();
+  const phone = (row.phone || "").trim();
+  const email = (row.email || "").trim();
+
+  if (!compName || isJunkCompanyName(compName) || compName.length < 2) return false;
+  const hasPhone = validateGenuinePhone(phone);
+  const hasEmail = Boolean(email && validateGenuineEmail(email));
+
+  if (!hasPhone && !hasEmail) return false;
+
+  if (hasEmail) {
+    const atIdx = email.indexOf("@");
+    if (atIdx > 0) {
+      const lp = email.substring(0, atIdx).toLowerCase();
+      const dom = email.substring(atIdx + 1).toLowerCase();
+      if (isRoleOrDepartmentInbox(lp, dom)) return false;
+    }
+  }
 
   return true;
 }

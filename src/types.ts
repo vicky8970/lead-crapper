@@ -131,12 +131,19 @@ export const EXCLUDE_DOMAINS = new Set([
   "thescramble.com", "epicurious.com", "delish.com", "tasteofhome.com", "taste.com.au",
   "goodhousekeeping.com", "marthastewart.com",
 
-  // Mega-cap enterprise corporations (Targeting normal CEOs / SMBs, NOT unreachable conglomerates)
+  // Mega-cap enterprise corporations & consumer apps (Targeting normal CEOs / SMBs, NOT unreachable conglomerates or apps)
   "netflix.com", "amazon.com", "apple.com", "microsoft.com", "google.com", "meta.com",
   "alphabet.com", "tesla.com", "walmart.com", "target.com", "costco.com", "homedepot.com",
   "bechtel.com", "fluor.com", "aecom.com", "cbre.com", "jll.com", "cushmanwakefield.com",
   "hcahealthcare.com", "tenethealth.com", "boeing.com", "lockheedmartin.com", "att.com", "verizon.com",
   "jpmorgan.com", "bankofamerica.com", "wellsfargo.com", "citigroup.com", "goldmansachs.com",
+  "fotmob.com", "online-stopwatch.com", "apartostudent.com", "uber.com", "airbnb.com", "spotify.com",
+
+  // News media publishers & government portals (never scrape news/press as business leads)
+  "theguardian.com", "reuters.com", "apnews.com", "washingtonpost.com", "nytimes.com", "wsj.com",
+  "thehill.com", "politico.com", "bbc.com", "bbc.co.uk", "cnn.com", "foxnews.com", "cnbc.com",
+  "bloomberg.com", "forbes.com", "businessinsider.com", "usatoday.com", "nbcnews.com", "cbsnews.com",
+  "abcnews.go.com", "huffpost.com", "whitehouse.gov", "senate.gov", "house.gov",
 
   // Q&A, Chinese search, and news platforms
   "zhihu.com", "baidu.com", "chongbuluo.com", "weibo.com", "tieba.baidu.com", "bhaskar.com",
@@ -144,7 +151,13 @@ export const EXCLUDE_DOMAINS = new Set([
 
   // Local directory and aggregator platforms (should not be crawled as business websites)
   "yelp.com", "yellowpages.com", "bbb.org", "angi.com", "thumbtack.com", "mapquest.com",
-  "superpages.com", "dexknows.com", "manta.com", "citysearch.com"
+  "superpages.com", "dexknows.com", "manta.com", "citysearch.com",
+
+  // Sports scores, fantasy, betting & gaming platforms
+  "sports-reference.com", "cfb-scores.com", "draftedge.com", "scoresandodds.com",
+  "flashscore.com", "nhl.com", "nba.com", "mlb.com", "espn.com", "cbssports.com",
+  "oddsshark.com", "covers.com", "actionnetwork.com", "rotowire.com", "bleacherreport.com",
+  "livescore.com", "sofascore.com", "cloud.microsoft"
 ]);
 
 export function isExcludedDomain(domain: string): boolean {

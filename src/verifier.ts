@@ -108,31 +108,39 @@ const SCRAPER_PLATFORM_DOMAINS = new Set([
   "crunchbase.com",
 ]);
 
-// Generic role-based / department inboxes (Owner/CEO outreach MUST drop these)
-// Truly unmonitored / automated / bot inboxes (must NEVER be sent outreach emails)
-const UNMONITORED_SYSTEM_LOCAL_PARTS = new Set([
-  "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon",
-  "postmaster", "webmaster", "hostmaster", "abuse", "noc", "security",
-  "privacy", "legal", "compliance", "terms", "unsubscribe", "bounce",
-  "daemon", "spam", "system", "notification", "notifications", "alert",
-  "alerts", "automated", "auto-reply", "autoreply", "bot", "press", "media",
-  "investor", "investors", "ir", "hr", "careers", "jobs", "recruiting",
-  "recruitment", "intern", "internship", "billing", "invoicing", "accounts",
-  "accounting", "finance", "payables", "receivables", "copyright", "dmca",
-  "kitchen", "tpwkitchen", "rfam-help", "jubao", "kefu"
+// Generic role-based / department inboxes (MUST NEVER be accepted as Owner/CEO leads)
+const ROLE_AND_DEPARTMENT_LOCAL_PARTS = new Set([
+  // Shared company inboxes (generic department emails, not direct personal executive inboxes)
+  "sales", "sale", "hello", "hi", "info", "information", "contact", "contacts",
+  "contactus", "contact-us", "support", "supporter", "help", "helpdesk",
+  "admin", "administrator", "administration", "office", "frontoffice", "backoffice",
+  "service", "services", "customercare", "customerservice", "care", "customer", "customers",
+  "enquiry", "enquiries", "inquiry", "inquiries", "team", "general", "generalinfo",
+  "marketing", "market", "feedback", "reception", "frontdesk", "desk",
+  "operations", "ops", "orders", "order", "mail", "mailbox", "inbox",
+  "editorial", "editor", "pr", "press", "media", "advertising", "ads",
+  "biz", "business", "client", "clients", "connect", "booking", "bookings",
+  "reservation", "reservations", "query", "queries", "member", "members", "membership",
+  "billing", "invoicing", "invoice", "accounts", "accounting", "finance", "payables", "receivables",
+  "hr", "humanresources", "careers", "career", "jobs", "job", "recruiting", "recruitment",
+  "intern", "internship", "legal", "compliance", "privacy", "terms", "security", "abuse",
+  "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster",
+  "webmaster", "hostmaster", "noc", "bounce", "daemon", "spam", "system", "notification",
+  "notifications", "alert", "alerts", "automated", "auto-reply", "autoreply", "bot",
+  "investor", "investors", "ir", "kitchen", "tpwkitchen", "rfam-help", "jubao", "kefu"
 ]);
 
 /**
- * Check if a local-part or domain corresponds to an unmonitored system / bot inbox.
- * Legitimate SMB company inboxes (like info@company.com, contact@company.com, service@company.com)
- * are accepted for small business decision-maker outreach.
+ * Check if a local-part or domain corresponds to a generic role-based / department / bot inbox.
+ * Strict decision-maker outreach requires direct personal executive emails (e.g. john@company.com),
+ * NEVER generic department inboxes like sales@fotmob.com, hello@domain.com, or info@domain.com.
  */
 export function isRoleOrDepartmentInbox(localPart: string, domain: string): boolean {
   const lp = localPart.toLowerCase().trim();
   const dom = domain.toLowerCase().trim();
 
-  // 1. Exact match in unmonitored system keywords
-  if (UNMONITORED_SYSTEM_LOCAL_PARTS.has(lp)) return true;
+  // 1. Exact match in role-based / department / system keywords
+  if (ROLE_AND_DEPARTMENT_LOCAL_PARTS.has(lp)) return true;
 
   // 2. Reject non-commercial, academic, educational, or government domains
   if (
@@ -148,16 +156,19 @@ export function isRoleOrDepartmentInbox(localPart: string, domain: string): bool
     return true;
   }
 
-  // 3. Reject generic role names on FREE email providers (e.g. info@gmail.com, support@yahoo.com)
-  if (FREE_EMAIL_PROVIDERS.has(dom)) {
-    if (["info", "support", "contact", "sales", "service", "office", "admin", "help", "billing", "desk"].includes(lp)) {
+  // 3. Reject generic role prefixes or compound role local-parts (e.g. sales-team, info.dept, guardian.letters, editor@)
+  if (/(?:^|[._-])(sales|hello|info|contact|support|help|admin|office|service|enquir|inquir|team|market|press|billing|account|job|career|hr|legal|noreply|bounce|postmaster|letters?|news|tips|opinion|comment|editor|editorial)(?:[._-]|\d|$)/i.test(lp)) {
+    // Exception: Allow direct executive titles: ceo, founder, owner, president, director
+    if (!/^(ceo|founder|owner|president|director)$/i.test(lp)) {
       return true;
     }
   }
 
-  // 4. System prefix/suffix matching (e.g. noreply-1, bounce@, daemon-)
-  if (/^(noreply|no-reply|donotreply|bounce|mailer-daemon|postmaster)/i.test(lp)) {
-    return true;
+  // 4. Reject generic role names on free email providers
+  if (FREE_EMAIL_PROVIDERS.has(dom)) {
+    if (["info", "support", "contact", "sales", "service", "office", "admin", "help", "billing", "desk", "hello", "letters", "news"].includes(lp)) {
+      return true;
+    }
   }
 
   return false;
@@ -537,6 +548,8 @@ async function queryExternalVerifier(
 
 // ─── External Hunter.io API Integration ─────────────────────────────────────
 
+let _hunterQuotaExhausted = false;
+
 /**
  * Verify email deliverability using official Hunter.io Email Verifier API.
  */
@@ -544,13 +557,19 @@ export async function verifyEmailWithHunter(
   email: string,
   apiKey: string
 ): Promise<{ checked: boolean; is_valid: boolean; score?: number; reason?: string }> {
-  if (!apiKey || !email) return { checked: false, is_valid: false };
+  if (!apiKey || !email || _hunterQuotaExhausted) return { checked: false, is_valid: false };
 
   try {
     const url = `https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(email)}&api_key=${apiKey}`;
     const resp = await fetch(url, {
       signal: AbortSignal.timeout(5000),
     });
+
+    if (resp.status === 429) {
+      _hunterQuotaExhausted = true;
+      console.warn("[Hunter Notice] Hunter.io quota reached. Gracefully falling back to DNS MX verification.");
+      return { checked: false, is_valid: false };
+    }
 
     if (resp.ok) {
       const json = (await resp.json()) as any;
@@ -575,6 +594,8 @@ export async function verifyEmailWithHunter(
   return { checked: false, is_valid: false };
 }
 
+let _abstractQuotaExhausted = false;
+
 /**
  * Verify email deliverability and live mailbox existence via AbstractAPI.
  * Performs deep SMTP handshake over HTTP to catch non-existent mailboxes without port 25 block.
@@ -583,7 +604,7 @@ export async function verifyEmailDeliverabilityWithAbstractApi(
   email: string,
   apiKey: string
 ): Promise<{ checked: boolean; is_valid: boolean; reason?: string }> {
-  if (!apiKey || !email || !email.includes("@")) {
+  if (!apiKey || !email || !email.includes("@") || _abstractQuotaExhausted) {
     return { checked: false, is_valid: false };
   }
 
@@ -593,8 +614,19 @@ export async function verifyEmailDeliverabilityWithAbstractApi(
     )}&email=${encodeURIComponent(email)}`;
 
     const resp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+
+    if (resp.status === 429 || resp.status === 401 || resp.status === 402) {
+      _abstractQuotaExhausted = true;
+      console.warn("[AbstractAPI Notice] AbstractAPI quota reached. Gracefully falling back to DNS MX verification.");
+      return { checked: false, is_valid: false };
+    }
+
     if (resp.ok) {
       const data = (await resp.json()) as any;
+      if (data?.error?.code === "quota_reached") {
+        _abstractQuotaExhausted = true;
+        return { checked: false, is_valid: false };
+      }
       const deliverability = data.email_deliverability;
       if (deliverability) {
         const isSmtpValid = deliverability.is_smtp_valid !== false;
@@ -861,6 +893,11 @@ export async function verifyBusinessEmail(
     };
   }
 
+  // 4b. Soft warning: check if email is a strict personal .com executive email
+  if (!isStrictPersonalEmail(cleanEmail)) {
+    console.warn(`[Email Quality Warning] Email "${cleanEmail}" is not a strict personal .com executive email — may be department/non-.com (soft signal, not blocking).`);
+  }
+
   // 5. Disposable domain check
   if (DISPOSABLE_DOMAINS.has(domain)) {
     return {
@@ -1067,6 +1104,66 @@ export async function verifyBusinessEmail(
     is_placeholder: false,
     has_mx: true,
   };
+}
+
+// ─── Strict Personal Executive Email Filter ──────────────────────────────────
+
+// Generic local parts that indicate non-personal / department emails
+const GENERIC_LOCAL_PARTS_PERSONAL = new Set([
+  "noreply", "info", "support", "hello", "contact", "admin", "office",
+  "help", "sales", "team", "feedback", "enquiry", "query", "hi",
+  "notification", "newsletter", "billing", "accounts", "hr", "career",
+  "jobs", "recruitment", "legal", "privacy",
+]);
+
+/**
+ * Returns true ONLY if the email is a strict personal executive email:
+ * - Domain ends in .com (primary preference)
+ * - Local part is NOT role-based or generic
+ * - Local part looks like a real person name (letters with optional dot/underscore)
+ * - Local part is NOT purely numeric, doesn't start with numbers, not > 25 chars
+ */
+export function isStrictPersonalEmail(email: string): boolean {
+  if (!email || typeof email !== "string") return false;
+  const lower = email.toLowerCase().trim();
+  if (!lower.includes("@")) return false;
+
+  const atIdx = lower.lastIndexOf("@");
+  const localPart = lower.substring(0, atIdx);
+  const domain = lower.substring(atIdx + 1);
+
+  // 1. Must end in .com (primary commercial preference), or legitimate commercial TLDs (.co.in, .in for Indian businesses, .co, .io, .net)
+  const isCom = domain.endsWith(".com");
+  const isIndianTld = domain.endsWith(".in") || domain.endsWith(".co.in");
+  const isOtherBusinessTld = domain.endsWith(".co") || domain.endsWith(".io") || domain.endsWith(".net");
+  if (!isCom && !isIndianTld && !isOtherBusinessTld) return false;
+
+  // 2. Local part must not be in role/department set
+  if (ROLE_AND_DEPARTMENT_LOCAL_PARTS.has(localPart)) return false;
+  if (GENERIC_LOCAL_PARTS_PERSONAL.has(localPart)) return false;
+
+  // 3. Must not be purely numeric
+  if (/^\d+$/.test(localPart)) return false;
+
+  // 4. Must not start with a number
+  if (/^\d/.test(localPart)) return false;
+
+  // 5. Must not exceed 25 characters
+  if (localPart.length > 25) return false;
+
+  // 6. Must contain at least one letter
+  if (!/[a-z]/.test(localPart)) return false;
+
+  // 7. Local part pattern: letters, optionally separated by dot/underscore (name-like)
+  //    Allows: john, jsmith, john.smith, john_doe, johnsmith, vicky, etc.
+  //    Rejects: purely random strings like "xd82f", "asdf1234"
+  if (!/^[a-z]+([._-][a-z0-9]+)*[a-z0-9]*$/.test(localPart)) return false;
+
+  // 8. Reject generic role patterns even inside compound local parts
+  const rolePattern = /(?:^|[._-])(sales|hello|info|contact|support|help|admin|office|service|enquir|inquir|team|market|press|billing|account|job|career|hr|legal|noreply|newsletter|notification|feedback|privacy)(?:[._-]|$)/i;
+  if (rolePattern.test(localPart)) return false;
+
+  return true;
 }
 
 /**
