@@ -29,11 +29,14 @@ from app.services.search import discover_search_targets, interpret_lead_prompt
 from app.services.discovery.hunter import hunter_find_email
 from app.services.utils import (
     extract_domain,
+    is_blocked_outreach_domain,
     is_excluded_domain,
     is_strict_genuine_lead,
     looks_like_fake_email,
     normalize_linkedin_url,
+    pick_best_person_email,
     sanitize_string,
+    validate_genuine_email,
     validate_genuine_phone,
 )
 from app.services.verifier import verify_business_email
@@ -145,29 +148,33 @@ async def _resolve_real_email(
 ) -> dict[str, Any]:
     """Crawl/Hunter enrichment — never invent emails."""
     email = (lead.get("email") or "").strip().lower()
-    if email and looks_like_fake_email(email):
+    if email and (looks_like_fake_email(email) or not validate_genuine_email(email)):
         email = ""
 
-    # 1) Parse emails from already-fetched HTML
+    # 1) Parse emails from already-fetched HTML — prefer person/owner inboxes
     if not email and page_html:
         from app.services.parser import parse_html_deep
 
         parsed = parse_html_deep(page_html, lead.get("website") or lead.get("source_url") or "")
-        for candidate in parsed.get("emails") or ([parsed.get("email")] if parsed.get("email") else []):
-            c = (candidate or "").strip().lower()
-            if c and not looks_like_fake_email(c):
-                email = c
-                break
+        candidates = list(parsed.get("emails") or [])
+        if parsed.get("email"):
+            candidates.insert(0, parsed["email"])
+        email = pick_best_person_email(candidates)
 
-    # 2) Crawl company website contact pages
+    # 2) Crawl company website contact/about/team pages
     website = lead.get("website") or ""
-    if not email and website.startswith("http") and not is_excluded_domain(extract_domain(website)):
+    web_domain = extract_domain(website)
+    if (
+        not email
+        and website.startswith("http")
+        and not is_excluded_domain(web_domain)
+        and not is_blocked_outreach_domain(web_domain)
+    ):
         parsed, html = await crawl_and_extract(website)
-        for candidate in parsed.get("emails") or ([parsed.get("email")] if parsed.get("email") else []):
-            c = (candidate or "").strip().lower()
-            if c and not looks_like_fake_email(c):
-                email = c
-                break
+        candidates = list(parsed.get("emails") or [])
+        if parsed.get("email"):
+            candidates.insert(0, parsed["email"])
+        email = pick_best_person_email(candidates)
         if not lead.get("phone") and parsed.get("phone") and validate_genuine_phone(parsed.get("phone")):
             lead["phone"] = parsed["phone"]
         if not lead.get("contact_name") and parsed.get("contact_name"):
@@ -177,20 +184,29 @@ async def _resolve_real_email(
             lead["linkedin"] = li
         page_html = html or page_html
 
-    # 3) Hunter finder / domain search
-    domain = lead.get("domain") or extract_domain(website)
-    if not email and domain and not is_excluded_domain(domain):
+    # 3) Hunter — personal emails only
+    domain = lead.get("domain") or web_domain
+    if (
+        not email
+        and domain
+        and not is_excluded_domain(domain)
+        and not is_blocked_outreach_domain(domain)
+    ):
         found = await hunter_find_email(
             settings,
             domain=domain,
             full_name=lead.get("contact_name") or "",
             company=lead.get("company_name") or "",
         )
-        if found and found.get("email") and not looks_like_fake_email(found["email"]):
-            email = found["email"]
-            lead["email_confidence"] = max(float(lead.get("email_confidence") or 0), float(found.get("score") or 0) / 100.0)
+        cand = (found or {}).get("email") or ""
+        if cand and validate_genuine_email(cand):
+            email = cand
+            lead["email_confidence"] = max(
+                float(lead.get("email_confidence") or 0),
+                float((found or {}).get("score") or 0) / 100.0,
+            )
 
-    lead["email"] = email
+    lead["email"] = email if email and validate_genuine_email(email) else ""
     return lead
 
 
@@ -225,7 +241,10 @@ async def _enrich_and_gate(
     if not lead["company_name"]:
         return None
 
-    if lead["domain"] and is_excluded_domain(lead["domain"]) and "linkedin.com/in/" not in lead["source_url"]:
+    if lead["domain"] and (
+        (is_excluded_domain(lead["domain"]) and "linkedin.com/in/" not in lead["source_url"])
+        or is_blocked_outreach_domain(lead["domain"])
+    ):
         return None
 
     # Drop placeholder phones from AI hallucinations
@@ -235,19 +254,18 @@ async def _enrich_and_gate(
     # LinkedIn is optional — never keep broken/fake profile URLs
     lead["linkedin"] = normalize_linkedin_url(lead.get("linkedin") or "")
 
-    # Resolve a REAL email (website crawl + Hunter). Do not trust AI-invented emails alone.
+    # Resolve a REAL person email (website crawl + Hunter). Never invent.
     ai_email = lead["email"]
-    if ai_email and looks_like_fake_email(ai_email):
+    if ai_email and not validate_genuine_email(ai_email):
         lead["email"] = ""
         ai_email = ""
     lead = await _resolve_real_email(lead, settings, page_html=page_html)
 
-    # If AI provided an email, still verify it hard
-    if not lead.get("email") and ai_email and not looks_like_fake_email(ai_email):
+    if not lead.get("email") and ai_email and validate_genuine_email(ai_email):
         lead["email"] = ai_email
 
-    if not lead.get("email"):
-        return None  # Email is mandatory
+    if not lead.get("email") or not validate_genuine_email(lead["email"]):
+        return None  # Person email on commercial domain required
 
     v = await verify_business_email(lead["email"], settings)
     lead["email"] = v.clean_email
@@ -256,12 +274,13 @@ async def _enrich_and_gate(
     lead["verified_at"] = v.checked_at
 
     if (
-        looks_like_fake_email(lead["email"])
+        not validate_genuine_email(lead["email"])
         or v.verification_status == "invalid"
         or v.confidence < settings.min_email_confidence
         or v.is_role_based
         or v.is_disposable
         or v.is_placeholder
+        or is_blocked_outreach_domain(lead["email"].split("@")[-1])
     ):
         return None
 
@@ -277,14 +296,14 @@ async def _enrich_and_gate(
         {
             "seed": raw if not isinstance(raw.get("raw_json"), dict) else raw.get("raw_json"),
             "qualification_reasons": q.reasons,
-            "email_source": "verified",
+            "email_source": "verified_person",
         }
     )[:8000]
 
-    # Must still look like a real business lead
-    if is_strict_genuine_lead(lead) or (
-        lead["need_score"] >= 20 and lead.get("email") and lead.get("company_name")
-    ):
+    # Require genuine person lead + clear need signal
+    if is_strict_genuine_lead(lead) and lead["need_score"] >= 25:
+        return lead
+    if lead["need_score"] >= 30 and validate_genuine_email(lead["email"]) and lead.get("company_name"):
         return lead
     return None
 
@@ -303,9 +322,12 @@ async def scrape_pipeline(
 
     yield _sse(
         "log",
-        f"Starting email-required scrape (global-first). Target={target_count}. Prompt={intent.raw_prompt}",
+        f"Starting high-intent scrape (need-developer). Target={target_count}. Prompt={intent.raw_prompt}",
     )
-    yield _sse("log", "Rule: only save leads with real verified business emails. LinkedIn is optional.")
+    yield _sse(
+        "log",
+        "Rules: person/owner emails only; skip .gov/.org/support/rfq/queries; prefer businesses needing a website/developer.",
+    )
 
     from app.services.discovery.gemini import get_last_gemini_error
     from app.services.discovery.openai_discover import (
@@ -324,7 +346,7 @@ async def scrape_pipeline(
     for t in targets:
         url = t.get("url") or ""
         domain = extract_domain(url)
-        if not url or is_excluded_domain(domain):
+        if not url or is_excluded_domain(domain) or is_blocked_outreach_domain(domain):
             continue
         if "linkedin.com" in domain:
             continue  # LinkedIn pages are not email sources

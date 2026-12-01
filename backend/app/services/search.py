@@ -34,6 +34,7 @@ GLOBAL_CITIES = [
 STOP_WORDS = {
     "needing", "need", "needs", "looking", "for", "website", "development",
     "outdated", "without", "with", "owner", "ceo", "president", "founder",
+    "developer", "developers", "build", "builds", "hire", "hiring",
 }
 
 
@@ -42,7 +43,19 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
     lower = raw.lower()
     no_website = any(
         x in lower
-        for x in ("no website", "without website", "outdated website", "needs website", "needing website")
+        for x in (
+            "no website",
+            "without website",
+            "outdated website",
+            "needs website",
+            "needing website",
+            "need developer",
+            "need a developer",
+            "hire developer",
+            "hire a developer",
+            "website redesign",
+            "build a website",
+        )
     )
     justdial = any(x in lower for x in ("justdial", "sulekha", "indiamart", "india"))
     maps = "maps" in lower or "near me" in lower
@@ -50,7 +63,7 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
     loc = ""
     m = re.search(
         r"\bin\s+([A-Za-z][A-Za-z\s]+(?:,\s*[A-Za-z\s]+)?)"
-        r"(?=\s+(?:needing|need|needs|without|outdated|looking|owner|ceo|$))",
+        r"(?=\s+(?:needing|need|needs|without|outdated|looking|owner|ceo|hire|hiring|$))",
         raw,
         re.I,
     )
@@ -66,9 +79,14 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
         "",
         niche,
         flags=re.I,
-    ).strip(" ,-|") or "small businesses"
+    )
+    niche = re.sub(
+        r"\b(need|needs|needing|hire|hiring)\s+(a\s+)?(web\s+)?developers?\b",
+        "",
+        niche,
+        flags=re.I,
+    ).strip(" ,-|") or "small business"
 
-    # LinkedIn dorks → convert into normal local-business queries
     if "linkedin.com" in lower or "site:linkedin" in lower:
         niche = re.sub(r"site:\S+", "", niche, flags=re.I)
         niche = re.sub(r'["()]', " ", niche)
@@ -84,28 +102,35 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
     else:
         base_locs = [loc] if loc else ["Mumbai, India", "Delhi, India", "Bengaluru, India"]
 
+    # High-intent queries: businesses actively needing developers / websites
     for place in base_locs:
-        queries.append(f"{niche} {place} contact email")
-        queries.append(f"{niche} {place} small business website")
-        queries.append(f"{niche} {place} \"no website\" OR \"coming soon\"")
+        queries.extend(
+            [
+                f'{niche} {place} "need a website" OR "looking for a web developer"',
+                f'{niche} {place} "hire a developer" OR "website redesign" owner OR founder',
+                f'{niche} {place} "outdated website" OR "our website is old" contact email',
+                f'{niche} {place} "build a website" OR "need website built" -gov -org -edu',
+                f'small business {place} "need developer for website" OR "website developer needed"',
+                f'{niche} {place} "founder" OR "owner" "@" email -site:.gov -site:.org',
+            ]
+        )
         if no_website:
-            queries.append(f"{niche} {place} without website phone")
+            queries.append(f'{niche} {place} "no website" OR "coming soon" phone email')
 
     return PromptIntent(
         raw_prompt=raw,
         niche=niche,
         location=loc or (base_locs[0] if base_locs else ""),
-        no_website_intent=no_website,
+        no_website_intent=no_website or True,  # default bias toward website-need prospects
         justdial_intent=justdial,
         maps_intent=maps,
-        synthesized_queries=queries[:12],
+        synthesized_queries=queries[:14],
     )
 
 
 async def discover_search_targets(intent: PromptIntent, settings: Settings) -> list[dict]:
     targets: list[dict] = []
     gl = "us" if settings.geo_priority == "global" else "in"
-    api_notes: list[str] = []
     for q in intent.synthesized_queries:
         hits = await serper_search(q, settings, num=8, gl=gl)
         if not hits:
@@ -116,9 +141,6 @@ async def discover_search_targets(intent: PromptIntent, settings: Settings) -> l
             targets.append({**h, "query": q})
         if len(targets) >= 40:
             break
-    if not targets and settings.serper_api_key:
-        api_notes.append("serper_empty_or_no_credits")
-    # de-dupe by url
     seen: set[str] = set()
     uniq: list[dict] = []
     for t in targets:
@@ -127,4 +149,3 @@ async def discover_search_targets(intent: PromptIntent, settings: Settings) -> l
             seen.add(u)
             uniq.append(t)
     return uniq
-

@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 
 from app.config import Settings
+from app.services.utils import validate_genuine_email
 
 
 async def hunter_find_email(
@@ -53,11 +54,12 @@ async def hunter_find_email(
                 return None
             data = (r.json() or {}).get("data") or {}
             if "email" in data and data.get("email"):
+                email = str(data["email"]).lower()
                 score = float(data.get("score") or 0)
-                if score < 50:
+                if score < 60 or not validate_genuine_email(email):
                     return None
                 return {
-                    "email": str(data["email"]).lower(),
+                    "email": email,
                     "score": score,
                     "source": "hunter_finder",
                 }
@@ -66,15 +68,11 @@ async def hunter_find_email(
                 email = (item.get("value") or "").lower()
                 score = float(item.get("confidence") or item.get("score") or 0)
                 etype = (item.get("type") or "").lower()
-                if not email or "@" not in email:
+                if not email or "@" not in email or not validate_genuine_email(email):
                     continue
-                if etype == "personal" and score >= 50:
+                if etype == "personal" and score >= 60:
                     return {"email": email, "score": score, "source": "hunter_domain"}
-            for item in emails:
-                email = (item.get("value") or "").lower()
-                score = float(item.get("confidence") or item.get("score") or 0)
-                if email and score >= 70:
-                    return {"email": email, "score": score, "source": "hunter_domain"}
+            # Do not fall back to generic/role inboxes — conversion is near zero
     except Exception:
         return None
     return None

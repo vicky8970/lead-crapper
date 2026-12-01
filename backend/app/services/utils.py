@@ -27,6 +27,27 @@ ROLE_LOCAL_PARTS = {
     "service", "team", "hr", "careers", "jobs", "press", "media", "noreply",
     "no-reply", "donotreply", "marketing", "billing", "accounts", "webmaster",
     "postmaster", "abuse", "privacy", "legal", "enquiries", "enquiry", "mail",
+    # Generic department / intake inboxes — low conversion for cold outreach
+    "queries", "query", "rfq", "rfp", "quote", "quotes", "inquiry", "enquire",
+    "booking", "bookings", "reservations", "reservation", "feedback", "desk",
+    "customerservice", "customer.service", "customer_service", "custserv",
+    "orders", "order", "procurement", "purchasing", "tenders", "bid", "bids",
+    "reception", "frontdesk", "frontdesk", "officeadmin", "general", "hellohello",
+    "ask", "askus", "connect", "outreach", "partners", "partnerships", "vendor",
+    "vendors", "suppliers", "supply", "newsletter", "news", "subscribe",
+    "unsubscribe", "notifications", "notify", "alerts", "system", "bot",
+    "care", "servicedesk", "itsupport", "techsupport", "helpdesk",
+}
+
+# TLDs / public sectors that bounce often or never convert for SMB web-dev offers
+BLOCKED_OUTREACH_TLDS = {
+    "gov", "gov.uk", "gov.au", "gov.in", "gov.za", "govt", "mil", "edu",
+    "ac.uk", "ac.in", "org", "org.uk", "org.au", "int",
+}
+
+BLOCKED_OUTREACH_DOMAINS = {
+    "trade.gov", "state.gov", "nih.gov", "nasa.gov", "irs.gov", "usps.gov",
+    "whitehouse.gov", "europa.eu", "un.org", "who.int", "worldbank.org",
 }
 
 PLACEHOLDER_LOCAL = {
@@ -101,13 +122,99 @@ def validate_email_str(email: str) -> bool:
         return False
 
 
+def is_blocked_outreach_domain(domain: str) -> bool:
+    """Reject government / nonprofit / education domains that bounce or never convert."""
+    d = (domain or "").lower().strip().removeprefix("www.")
+    if not d:
+        return False
+    if d in BLOCKED_OUTREACH_DOMAINS:
+        return True
+    for blocked in BLOCKED_OUTREACH_DOMAINS:
+        if d == blocked or d.endswith("." + blocked):
+            return True
+    # Match TLD suffixes: example.gov, agency.gov.uk, charity.org
+    parts = d.split(".")
+    if len(parts) >= 2:
+        tld = parts[-1]
+        dual = ".".join(parts[-2:])
+        if tld in BLOCKED_OUTREACH_TLDS or dual in BLOCKED_OUTREACH_TLDS:
+            return True
+    return False
+
+
 def is_role_or_department_inbox(local: str, domain: str = "") -> bool:
     lp = (local or "").lower().strip()
+    if not lp:
+        return True
     if lp in ROLE_LOCAL_PARTS:
         return True
-    if lp.startswith("noreply") or lp.startswith("no-reply"):
+    if lp.startswith("noreply") or lp.startswith("no-reply") or lp.startswith("do-not"):
+        return True
+    # compound role locals: sales.team, info.desk, support-team
+    base = re.split(r"[._+-]", lp)[0]
+    if base in ROLE_LOCAL_PARTS:
+        return True
+    if any(lp.startswith(p + ".") or lp.startswith(p + "_") or lp.startswith(p + "-") for p in (
+        "info", "support", "sales", "contact", "admin", "help", "query", "queries", "rfq"
+    )):
         return True
     return False
+
+
+def looks_like_person_local(local: str) -> bool:
+    """Heuristic: first/last style locals used by owners and decision makers."""
+    lp = (local or "").lower().strip()
+    if not lp or is_role_or_department_inbox(lp):
+        return False
+    if re.fullmatch(r"[a-z]{2,20}", lp):
+        return True  # jane@, mike@
+    if re.fullmatch(r"[a-z]{2,20}[._-][a-z]{2,20}", lp):
+        return True  # jane.doe@, john_smith@
+    if re.fullmatch(r"[a-z]\.[a-z]{2,20}", lp) or re.fullmatch(r"[a-z]{2,20}\.[a-z]", lp):
+        return True  # j.doe@ / doe.j@
+    if re.fullmatch(r"[a-z]{2,15}\d{0,3}", lp) and not re.search(r"(test|admin|info|sales)", lp):
+        return True
+    return False
+
+
+def email_person_score(email: str) -> int:
+    """Higher = better outreach target (person at a commercial company)."""
+    e = (email or "").lower().strip()
+    if not e or "@" not in e or not validate_email_str(e):
+        return 0
+    local, _, domain = e.partition("@")
+    if is_blocked_outreach_domain(domain) or is_excluded_domain(domain):
+        return 0
+    if domain in PLACEHOLDER_DOMAINS or domain in DISPOSABLE_DOMAINS:
+        return 0
+    if is_role_or_department_inbox(local, domain):
+        return 0
+    if looks_like_fake_email(e):
+        return 0
+    score = 40
+    if looks_like_person_local(local):
+        score += 40
+    # Prefer company domains over free webmail for B2B convertibility
+    free = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "aol.com", "proton.me", "protonmail.com"}
+    if domain in free:
+        score += 5 if looks_like_person_local(local) else 0
+    else:
+        score += 20
+    if re.search(r"(ceo|founder|owner|director|partner)", local):
+        score += 10
+    return score
+
+
+def pick_best_person_email(emails: list[str]) -> str:
+    best = ""
+    best_score = 0
+    for raw in emails or []:
+        e = (raw or "").strip().lower()
+        s = email_person_score(e)
+        if s > best_score:
+            best_score = s
+            best = e
+    return best if best_score >= 40 else ""
 
 
 def is_fake_or_generic_contact_name(contact: str, company: str = "") -> bool:
@@ -206,9 +313,14 @@ def validate_genuine_email(email: str) -> bool:
         return False
     if domain in DISPOSABLE_DOMAINS:
         return False
+    if is_blocked_outreach_domain(domain):
+        return False
     if is_role_or_department_inbox(local, domain):
         return False
     if is_excluded_domain(domain):
+        return False
+    # Must look like a real person inbox (not rfq@ / queries@ / info@)
+    if email_person_score(email) < 40:
         return False
     return True
 

@@ -5,7 +5,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-from app.services.utils import extract_domain, is_excluded_domain
+from app.services.utils import (
+    extract_domain,
+    is_blocked_outreach_domain,
+    is_excluded_domain,
+    looks_like_person_local,
+    validate_genuine_email,
+)
 
 
 SERVICE_TAGS = {
@@ -55,8 +61,14 @@ SERVICE_TAGS = {
         r"\brfp\b",
         r"custom software",
         r"need a developer",
+        r"need developer",
+        r"hire (a )?developer",
+        r"looking for (a )?web developer",
+        r"website developer needed",
         r"hiring software",
         r"build an mvp",
+        r"build (us |our |a )?website",
+        r"need(s)? (a )?website (built|redesign|developer)",
     ],
 }
 
@@ -122,6 +134,18 @@ def qualify_lead(
     reasons: list[str] = []
     score = 0
 
+    email = (lead.get("email") or "").strip().lower()
+    domain = extract_domain(lead.get("website") or "") or (email.split("@")[-1] if "@" in email else "")
+    if is_blocked_outreach_domain(domain) or (email and is_blocked_outreach_domain(email.split("@")[-1])):
+        return QualificationResult(
+            need_score=0,
+            need_tags=[],
+            reasons=["blocked_gov_org_edu_domain"],
+            industry=lead.get("industry") or "",
+            company_size_band=lead.get("company_size_band") or "smb",
+            location=(lead.get("location") or lead.get("address") or "").strip(),
+        )
+
     hp, ht, hr = _site_health_points(
         lead.get("website") or "",
         lead.get("website_status") or "",
@@ -150,15 +174,35 @@ def qualify_lead(
                 reasons.append(f"signal:{tag}:{pat}")
                 break
 
+    # Explicit buyer-intent keywords from scrape prompt / page
+    if re.search(
+        r"need(s|ing)? (a )?(web )?developer|hire (a )?developer|looking for (a )?developer|"
+        r"website (build|built|redesign)|outdated website|no website",
+        blob,
+        re.I,
+    ):
+        score += 18
+        if "web_development" not in tags:
+            tags.append("web_development")
+        reasons.append("buyer_intent_keyword")
+
     # Decision-maker contact present
     if (lead.get("contact_name") or "").strip():
         score += 8
         reasons.append("has_contact_name")
 
-    # Public business email present (not scored as deliverability)
-    if (lead.get("email") or "").strip():
-        score += 8
-        reasons.append("has_business_email")
+    # Person inbox on a company domain = much higher convertibility
+    if email and validate_genuine_email(email):
+        local = email.split("@")[0]
+        if looks_like_person_local(local):
+            score += 16
+            reasons.append("person_owner_style_email")
+        else:
+            score += 4
+            reasons.append("has_business_email")
+    elif email:
+        score -= 20
+        reasons.append("low_value_or_role_email")
 
     # Phone-only India directory prospects still useful for web-dev outreach
     source = (lead.get("source_url") or "").lower()

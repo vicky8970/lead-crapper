@@ -22,7 +22,12 @@ from app.services.resend_client import (
     probe_resend,
     send_via_resend,
 )
-from app.services.utils import validate_email_str
+from app.services.utils import (
+    is_blocked_outreach_domain,
+    is_role_or_department_inbox,
+    validate_email_str,
+    validate_genuine_email,
+)
 
 
 def generate_outreach_email(contact_name: str = "", company_name: str = "") -> str:
@@ -105,6 +110,23 @@ async def process_email_send_batch(
         email = (lead.get("email") or "").strip().lower()
         if not email or not validate_email_str(email):
             continue
+        local, _, edomain = email.partition("@")
+        # Never burn domain reputation on .gov/.org or support/rfq inboxes
+        if (
+            is_blocked_outreach_domain(edomain)
+            or is_role_or_department_inbox(local, edomain)
+            or not validate_genuine_email(email)
+        ):
+            await _record_campaign(
+                db,
+                lead=lead,
+                email=email,
+                message_id=f"<lowvalue.{uuid.uuid4().hex}@{domain}>",
+                subject="skipped",
+                status="skipped",
+                error="blocked_tld_or_role_or_non_person_email",
+            )
+            continue
         if await is_suppressed(db, email):
             await _record_campaign(
                 db,
@@ -130,8 +152,6 @@ async def process_email_send_batch(
             )
             continue
 
-        # Allow verified/risky emails at the configured confidence floor.
-        # Do not permanently fail borderline leads — skip them so scrape can upgrade later.
         if conf < settings.min_email_confidence and status_v not in {"valid", "risky"}:
             await _record_campaign(
                 db,

@@ -39,7 +39,9 @@ class AppSettings(BaseModel):
     schedule_enabled: bool = True
     schedule_time: str = "09:00"
     cron_expression: str = "0 9 * * *"
-    schedule_query: str = "small businesses with outdated websites needing web development"
+    schedule_query: str = (
+        "small business owners needing a website developer or website redesign"
+    )
     daily_target: int = 25
     auto_email_send: bool = True
     email_delay_seconds: int = 300

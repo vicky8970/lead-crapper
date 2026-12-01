@@ -7,7 +7,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
-from app.services.utils import extract_domain, sanitize_string, validate_email_str
+from app.services.utils import extract_domain, pick_best_person_email, sanitize_string, validate_email_str
 
 EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})(?![A-Za-z0-9._%+-])"
@@ -25,7 +25,7 @@ SOCIAL_PATTERNS = {
 
 def find_contact_page_urls(html: str, base_url: str, limit: int = 5) -> list[str]:
     soup = BeautifulSoup(html or "", "lxml")
-    keywords = ("contact", "about", "team", "people", "support", "get-in-touch")
+    keywords = ("contact", "about", "team", "people", "leadership", "founders", "our-story", "get-in-touch")
     found: list[str] = []
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
@@ -112,10 +112,11 @@ def parse_html_deep(html: str, page_url: str = "") -> dict[str, Any]:
         parsed = urlparse(page_url)
         website = f"{parsed.scheme}://{parsed.netloc}"
 
+    best_email = pick_best_person_email(uniq_emails)
     return {
         "company_name": company_guess,
         "contact_name": contact_name,
-        "email": uniq_emails[0] if uniq_emails else "",
+        "email": best_email,
         "emails": uniq_emails,
         "phone": phones[0] if phones else "",
         "phones": phones[:5],

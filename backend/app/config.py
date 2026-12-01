@@ -65,9 +65,9 @@ class Settings(BaseSettings):
 
     email_verifier_url: str = ""
 
-    # Qualification gate (need_score 0-100) — align with scrape save floor (~20)
-    min_need_score: int = Field(default=20, ge=0, le=100)
-    min_email_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
+    # Qualification gate — prefer clearer buyer-intent + person emails
+    min_need_score: int = Field(default=25, ge=0, le=100)
+    min_email_confidence: float = Field(default=0.55, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def assemble_redis_url(self) -> "Settings":
