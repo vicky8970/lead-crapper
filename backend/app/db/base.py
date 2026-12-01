@@ -76,12 +76,32 @@ async def get_db() -> Database:
 
 async def init_db() -> Database:
     global _db
-    _db = await create_database()
-    sql = schema_path().read_text(encoding="utf-8")
-    await _db.init_schema(sql)
-    # Best-effort migrations for DBs created from older schema.sql
-    await _migrate_leads_columns(_db)
-    return _db
+    settings = get_settings()
+    try:
+        _db = await create_database(settings)
+        sql = schema_path().read_text(encoding="utf-8")
+        await _db.init_schema(sql)
+        # Best-effort migrations for DBs created from older schema.sql
+        await _migrate_leads_columns(_db)
+        return _db
+    except Exception as exc:
+        # Keep the API alive on Render even if Cloudflare D1 credentials are stale.
+        if settings.db_backend == "d1":
+            print(
+                "[db] Cloudflare D1 init failed — falling back to local SQLite. "
+                f"Fix CLOUDFLARE_API_TOKEN and set DB_BACKEND=d1. Error: {exc}"
+            )
+            from app.db.sqlite import SQLiteDatabase
+            from pathlib import Path
+
+            path = Path(settings.sqlite_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _db = SQLiteDatabase(str(path))
+            sql = schema_path().read_text(encoding="utf-8")
+            await _db.init_schema(sql)
+            await _migrate_leads_columns(_db)
+            return _db
+        raise
 
 
 async def _migrate_leads_columns(db: Database) -> None:

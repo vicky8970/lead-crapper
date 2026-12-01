@@ -73,10 +73,17 @@ class D1Database(Database):
         return rows[0] if rows else None
 
     async def init_schema(self, schema_sql: str) -> None:
-        # D1 accepts multiple statements separated by semicolons
+        # D1 accepts multiple statements separated by semicolons.
+        # Ignore "already exists" style failures so bootstrapping is idempotent.
         statements = [s.strip() for s in schema_sql.split(";") if s.strip()]
         for stmt in statements:
-            await self._query(stmt)
+            try:
+                await self._query(stmt)
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "already exists" in msg or "duplicate" in msg:
+                    continue
+                raise
 
     async def close(self) -> None:
         await self._client.aclose()
