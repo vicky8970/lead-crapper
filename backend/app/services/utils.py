@@ -37,6 +37,8 @@ ROLE_LOCAL_PARTS = {
     "vendors", "suppliers", "supply", "newsletter", "news", "subscribe",
     "unsubscribe", "notifications", "notify", "alerts", "system", "bot",
     "care", "servicedesk", "itsupport", "techsupport", "helpdesk",
+    "customercare", "customer-care", "contributors", "contributor",
+    "community", "hello", "hi", "hey", "noreply", "bounce",
 }
 
 # TLDs / public sectors that bounce often or never convert for SMB web-dev offers
@@ -51,14 +53,16 @@ BLOCKED_OUTREACH_DOMAINS = {
 }
 
 PLACEHOLDER_LOCAL = {
-    "username", "user", "yourname", "name", "john.doe", "janedoe", "dummy",
-    "sample", "test", "testing", "example", "demo", "placeholder", "email",
-    "fake", "temp", "admin", "root",
+    "username", "user", "yourname", "name", "john.doe", "johndoe", "janedoe",
+    "jane.doe", "dummy", "sample", "test", "testing", "example", "demo",
+    "placeholder", "email", "fake", "temp", "admin", "root", "firstname",
+    "lastname", "first.last", "n/a", "na",
 }
 
 PLACEHOLDER_DOMAINS = {
     "example.com", "example.org", "example.net", "website.com", "domain.com",
     "mysite.com", "company.com", "test.com", "localhost", "placeholder.com",
+    "email.com", "mail.com", "sentry.io", "wixpress.com",
 }
 
 DISPOSABLE_DOMAINS = {
@@ -72,6 +76,34 @@ def sanitize_string(value: str | None, max_len: int = 300) -> str:
         return ""
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value)).strip()
     return cleaned[:max_len]
+
+
+def sanitize_email(value: str | None) -> str:
+    """Strip HTML/JSON escapes that produce garbage like u003esupport@…"""
+    if not value:
+        return ""
+    e = str(value).strip()
+    # Common scrape/JSON corruptions of < >
+    replacements = (
+        ("\\u003e", ""),
+        ("\\u003c", ""),
+        ("u003e", ""),
+        ("u003c", ""),
+        ("&gt;", ""),
+        ("&lt;", ""),
+        ("&#62;", ""),
+        ("&#60;", ""),
+        (">", ""),
+        ("<", ""),
+        ('"', ""),
+        ("'", ""),
+    )
+    for old, new in replacements:
+        e = e.replace(old, new)
+    e = e.strip().lower()
+    # Keep only the first plausible email token
+    m = re.search(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", e)
+    return m.group(0) if m else ""
 
 
 def extract_domain(url_or_host: str) -> str:
@@ -150,13 +182,19 @@ def is_role_or_department_inbox(local: str, domain: str = "") -> bool:
         return True
     if lp.startswith("noreply") or lp.startswith("no-reply") or lp.startswith("do-not"):
         return True
-    # compound role locals: sales.team, info.desk, support-team
+    # compound role locals: sales.team, info.desk, support-team, customercare
     base = re.split(r"[._+-]", lp)[0]
     if base in ROLE_LOCAL_PARTS:
         return True
-    if any(lp.startswith(p + ".") or lp.startswith(p + "_") or lp.startswith(p + "-") for p in (
-        "info", "support", "sales", "contact", "admin", "help", "query", "queries", "rfq"
-    )):
+    if "support" in lp or "customer" in lp or lp.endswith("care"):
+        return True
+    if any(
+        lp.startswith(p + ".") or lp.startswith(p + "_") or lp.startswith(p + "-")
+        for p in (
+            "info", "support", "sales", "contact", "admin", "help", "query",
+            "queries", "rfq", "contributor", "contributors",
+        )
+    ):
         return True
     return False
 
@@ -179,7 +217,7 @@ def looks_like_person_local(local: str) -> bool:
 
 def email_person_score(email: str) -> int:
     """Higher = better outreach target (person at a commercial company)."""
-    e = (email or "").lower().strip()
+    e = sanitize_email(email)
     if not e or "@" not in e or not validate_email_str(e):
         return 0
     local, _, domain = e.partition("@")
@@ -282,7 +320,7 @@ def validate_genuine_phone(phone: str | None) -> bool:
 
 
 def looks_like_fake_email(email: str) -> bool:
-    e = (email or "").lower().strip()
+    e = sanitize_email(email)
     if not e or "@" not in e:
         return True
     local, _, domain = e.partition("@")
@@ -290,10 +328,11 @@ def looks_like_fake_email(email: str) -> bool:
         "test", "testing", "fake", "sample", "example", "noreply", "no-reply",
         "donotreply", "user", "username", "email", "mail", "abc", "xyz",
         "asdf", "qwerty", "admin", "root", "info", "contact", "sales", "support",
+        "johndoe", "janedoe", "firstname", "lastname",
     }
-    if local in fake_local:
+    if local in fake_local or local in PLACEHOLDER_LOCAL:
         return True
-    if re.search(r"(test|fake|sample|example|noreply|placeholder)", local):
+    if re.search(r"(test|fake|sample|example|noreply|placeholder|johndoe|janedoe)", local):
         return True
     if domain in PLACEHOLDER_DOMAINS or domain in DISPOSABLE_DOMAINS:
         return True
@@ -303,9 +342,9 @@ def looks_like_fake_email(email: str) -> bool:
 
 
 def validate_genuine_email(email: str) -> bool:
+    email = sanitize_email(email)
     if not email or not validate_email_str(email):
         return False
-    email = email.lower().strip()
     local, _, domain = email.partition("@")
     if not local or not domain:
         return False
@@ -318,6 +357,8 @@ def validate_genuine_email(email: str) -> bool:
     if is_role_or_department_inbox(local, domain):
         return False
     if is_excluded_domain(domain):
+        return False
+    if looks_like_fake_email(email):
         return False
     # Must look like a real person inbox (not rfq@ / queries@ / info@)
     if email_person_score(email) < 40:

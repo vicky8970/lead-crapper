@@ -25,7 +25,8 @@ async def _loop() -> None:
             db = await get_db()
             app_settings = await load_settings(db)
             if app_settings.auto_email_send and settings.resend_api_key:
-                sent = await process_email_send_batch(db, batch_size=5, settings=settings)
+                # 1 email every ~5 minutes keeps gap + avoids Render request timeouts
+                sent = await process_email_send_batch(db, batch_size=1, settings=settings)
                 if sent:
                     logger.info("email_scheduler sent=%s", sent)
         except Exception as exc:  # noqa: BLE001 — keep loop alive

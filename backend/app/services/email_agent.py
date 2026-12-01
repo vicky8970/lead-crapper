@@ -25,6 +25,7 @@ from app.services.resend_client import (
 from app.services.utils import (
     is_blocked_outreach_domain,
     is_role_or_department_inbox,
+    sanitize_email,
     validate_email_str,
     validate_genuine_email,
 )
@@ -98,6 +99,8 @@ async def process_email_send_batch(
         """
     )
 
+    # One email per 5-minute tick by default (matches classic CF cron behavior).
+    # Drain-queue can pass a larger batch_size.
     leads = await unsent_leads(
         db,
         limit=max(1, min(batch_size, 50)),
@@ -105,9 +108,10 @@ async def process_email_send_batch(
     )
     sent = 0
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
+    delay = max(60, min(int(app_settings.email_delay_seconds or 300), 900))
 
     for lead in leads:
-        email = (lead.get("email") or "").strip().lower()
+        email = sanitize_email(lead.get("email") or "")
         if not email or not validate_email_str(email):
             continue
         local, _, edomain = email.partition("@")
@@ -120,7 +124,7 @@ async def process_email_send_batch(
             await _record_campaign(
                 db,
                 lead=lead,
-                email=email,
+                email=email or (lead.get("email") or ""),
                 message_id=f"<lowvalue.{uuid.uuid4().hex}@{domain}>",
                 subject="skipped",
                 status="skipped",
@@ -193,7 +197,9 @@ async def process_email_send_batch(
                 [datetime.now(timezone.utc).isoformat(), lead.get("id")],
             )
             sent += 1
-            await asyncio.sleep(max(1, min(app_settings.email_delay_seconds, 5)))
+            # Cron uses batch_size=1 (5 min between ticks). Manual drain spaces sends briefly.
+            if sent < len(leads) and batch_size > 1:
+                await asyncio.sleep(min(delay, 45))
             continue
 
         err = format_resend_error(result.get("error"))
@@ -271,8 +277,11 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
         """
         SELECT COUNT(*) AS c FROM leads
         WHERE email IS NOT NULL AND email != ''
-          AND email NOT IN (SELECT lead_email FROM email_campaigns)
           AND need_score >= ?
+          AND email NOT IN (
+            SELECT lead_email FROM email_campaigns
+            WHERE status IN ('sent', 'suppressed', 'invalid_mailbox', 'skipped', 'failed')
+          )
         """,
         [settings.min_need_score],
     )
@@ -282,6 +291,9 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
     failed = await db.fetch_one(
         "SELECT COUNT(*) AS c FROM email_campaigns WHERE status NOT IN ('sent', 'skipped', 'suppressed')"
     )
+    replies = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM email_campaigns WHERE reply_detected_at IS NOT NULL AND reply_detected_at != ''"
+    )
     health = get_resend_health()
     if health.get("ok") is None and settings.resend_api_key:
         probe = await probe_resend(settings)
@@ -289,7 +301,14 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
     elif not settings.resend_api_key:
         health = {"ok": False, "last_error": "RESEND_API_KEY missing", "configured": False}
 
-    message = "Auto email agent ready (Resend). In-app cron drains every 5 minutes when enabled."
+    queue_n = int((pending or {}).get("c", 0) or 0)
+    sent_n = int((sent or {}).get("c", 0) or 0)
+    reply_n = int((replies or {}).get("c", 0) or 0)
+
+    message = (
+        f"Auto email ready. Queue={queue_n}. Sends 1 email every "
+        f"{app_settings.email_delay_seconds}s when enabled."
+    )
     if not health.get("ok"):
         message = (
             "Resend not ready: "
@@ -300,8 +319,14 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
     return {
         "auto_email_send": app_settings.auto_email_send,
         "paused": not app_settings.auto_email_send,
-        "queue_pending": (pending or {}).get("c", 0),
-        "sent_total": (sent or {}).get("c", 0),
+        "queue_pending": queue_n,
+        # Aliases expected by the SPA
+        "queue_size": queue_n,
+        "sent_total": sent_n,
+        "total_sent": sent_n,
+        "sent_count": sent_n,
+        "total_replies": reply_n,
+        "replies_count": reply_n,
         "failed_or_skipped": (failed or {}).get("c", 0),
         "email_delay_seconds": app_settings.email_delay_seconds,
         "min_need_score": settings.min_need_score,

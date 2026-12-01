@@ -1136,9 +1136,9 @@
             const res = await fetch(API_BASE + '/api/email/status');
             if (!res.ok) return;
             const data = await res.json();
-            document.getElementById('emailSentCount').innerText = data.total_sent ?? data.sent_count ?? 0;
+            document.getElementById('emailSentCount').innerText = data.total_sent ?? data.sent_total ?? data.sent_count ?? 0;
             document.getElementById('emailRepliesCount').innerText = data.total_replies ?? data.replies_count ?? 0;
-            document.getElementById('emailQueueCount').innerText = data.queue_size ?? 0;
+            document.getElementById('emailQueueCount').innerText = data.queue_size ?? data.queue_pending ?? 0;
 
             const badge = document.getElementById('emailAgentBadge');
             const toggleText = document.getElementById('toggleEmailText');
@@ -1169,7 +1169,7 @@
             const res = await fetch(API_BASE + '/api/email/drain-queue', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ batch_size: 25 })
+                body: JSON.stringify({ batch_size: 5 })
             });
             const data = await res.json();
             if (res.ok) {

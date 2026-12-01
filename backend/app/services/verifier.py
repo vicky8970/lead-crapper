@@ -36,13 +36,9 @@ class VerificationResult:
 
 
 def _normalize_email(email: str) -> str:
-    return (
-        email.replace("\\u003e", "")
-        .replace("&gt;", "")
-        .replace("&lt;", "")
-        .strip()
-        .lower()
-    )
+    from app.services.utils import sanitize_email
+
+    return sanitize_email(email)
 
 
 async def _mx_lookup(domain: str) -> bool:

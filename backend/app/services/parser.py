@@ -7,7 +7,13 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
-from app.services.utils import extract_domain, pick_best_person_email, sanitize_string, validate_email_str
+from app.services.utils import (
+    extract_domain,
+    pick_best_person_email,
+    sanitize_email,
+    sanitize_string,
+    validate_email_str,
+)
 
 EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})(?![A-Za-z0-9._%+-])"
@@ -46,12 +52,13 @@ def parse_html_deep(html: str, page_url: str = "") -> dict[str, Any]:
 
     emails: list[str] = []
     for a in soup.select('a[href^="mailto:"]'):
-        mail = a.get("href", "").replace("mailto:", "").split("?")[0].strip()
-        if validate_email_str(mail):
-            emails.append(mail.lower())
+        mail = sanitize_email(a.get("href", "").replace("mailto:", "").split("?")[0])
+        if mail and validate_email_str(mail):
+            emails.append(mail)
     for match in EMAIL_RE.findall(html or ""):
-        if validate_email_str(match):
-            emails.append(match.lower())
+        mail = sanitize_email(match)
+        if mail and validate_email_str(mail):
+            emails.append(mail)
 
     # JSON-LD emails
     for script in soup.find_all("script", type="application/ld+json"):

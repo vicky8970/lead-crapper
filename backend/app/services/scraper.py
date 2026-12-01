@@ -35,6 +35,7 @@ from app.services.utils import (
     looks_like_fake_email,
     normalize_linkedin_url,
     pick_best_person_email,
+    sanitize_email,
     sanitize_string,
     validate_genuine_email,
     validate_genuine_phone,
@@ -221,7 +222,7 @@ async def _enrich_and_gate(
         "source_url": raw.get("source_url") or "",
         "company_name": sanitize_string(raw.get("company_name") or "", 200),
         "contact_name": sanitize_string(raw.get("contact_name") or "", 120),
-        "email": (raw.get("email") or "").strip().lower(),
+        "email": sanitize_email(raw.get("email") or ""),
         "phone": sanitize_string(raw.get("phone") or "", 40),
         "website": raw.get("website") or "",
         "website_status": raw.get("website_status") or "",
@@ -300,10 +301,12 @@ async def _enrich_and_gate(
         }
     )[:8000]
 
-    # Require genuine person lead + clear need signal
-    if is_strict_genuine_lead(lead) and lead["need_score"] >= 25:
+    # Require genuine person email + enough need signal to be worth outreach
+    if not validate_genuine_email(lead["email"]) or not lead.get("company_name"):
+        return None
+    if is_strict_genuine_lead(lead) and lead["need_score"] >= 20:
         return lead
-    if lead["need_score"] >= 30 and validate_genuine_email(lead["email"]) and lead.get("company_name"):
+    if lead["need_score"] >= 25:
         return lead
     return None
 
