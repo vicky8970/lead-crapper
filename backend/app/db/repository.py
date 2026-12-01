@@ -188,7 +188,7 @@ async def get_lead_metrics(db: Database) -> dict[str, Any]:
         """
     )
     qualified = await db.fetch_one(
-        "SELECT COUNT(*) AS c FROM leads WHERE need_score >= 40"
+        "SELECT COUNT(*) AS c FROM leads WHERE need_score >= 20"
     )
     return {
         "total_leads": (total or {}).get("c", 0),
@@ -336,15 +336,22 @@ async def add_suppression(db: Database, email: str, reason: str = "unsubscribe")
     )
 
 
-async def unsent_leads(db: Database, limit: int = 5) -> list[dict[str, Any]]:
+async def unsent_leads(
+    db: Database,
+    limit: int = 5,
+    min_need_score: int = 20,
+) -> list[dict[str, Any]]:
     return await db.fetch_all(
         """
         SELECT * FROM leads
         WHERE email IS NOT NULL AND email != ''
-          AND email NOT IN (SELECT lead_email FROM email_campaigns)
-          AND need_score >= 40
+          AND email NOT IN (
+            SELECT lead_email FROM email_campaigns
+            WHERE status IN ('sent', 'suppressed', 'invalid_mailbox', 'skipped', 'failed')
+          )
+          AND need_score >= ?
         ORDER BY need_score DESC, created_at ASC
         LIMIT ?
         """,
-        [limit],
+        [min_need_score, limit],
     )

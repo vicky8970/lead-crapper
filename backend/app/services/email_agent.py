@@ -15,7 +15,13 @@ from app.db.repository import (
     load_settings,
     unsent_leads,
 )
-from app.services.resend_client import send_via_resend
+from app.services.resend_client import (
+    format_resend_error,
+    get_resend_health,
+    is_transient_resend_error,
+    probe_resend,
+    send_via_resend,
+)
 from app.services.utils import validate_email_str
 
 
@@ -35,18 +41,63 @@ def generate_outreach_email(contact_name: str = "", company_name: str = "") -> s
     )
 
 
+async def _record_campaign(
+    db: Database,
+    *,
+    lead: dict[str, Any],
+    email: str,
+    message_id: str,
+    subject: str,
+    status: str,
+    error: str = "",
+) -> None:
+    await db.execute(
+        """
+        INSERT OR IGNORE INTO email_campaigns
+        (lead_id, lead_email, company_name, contact_name, message_id, subject, status, reply_snippet)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            lead.get("id"),
+            email,
+            lead.get("company_name"),
+            lead.get("contact_name"),
+            message_id,
+            subject,
+            status,
+            (error or "")[:500],
+        ],
+    )
+
+
 async def process_email_send_batch(
     db: Database,
     batch_size: int = 5,
     settings: Settings | None = None,
 ) -> int:
-    """Same behavior as TS cron: auto-send to qualified unsent leads."""
+    """Auto-send to qualified unsent leads. Transient Resend errors leave leads queued."""
     settings = settings or get_settings()
     app_settings = await load_settings(db)
     if not app_settings.auto_email_send:
         return 0
 
-    leads = await unsent_leads(db, limit=max(1, min(batch_size, 50)))
+    if not settings.resend_api_key:
+        return 0
+
+    # Re-queue historical provider failures (old code marked Resend 401 as failed forever)
+    await db.execute(
+        """
+        DELETE FROM email_campaigns
+        WHERE status IN ('failed', 'error')
+           OR (status = 'skipped' AND lower(coalesce(subject, '')) = 'skipped')
+        """
+    )
+
+    leads = await unsent_leads(
+        db,
+        limit=max(1, min(batch_size, 50)),
+        min_need_score=settings.min_need_score,
+    )
     sent = 0
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
 
@@ -55,42 +106,41 @@ async def process_email_send_batch(
         if not email or not validate_email_str(email):
             continue
         if await is_suppressed(db, email):
-            await db.execute(
-                """
-                INSERT OR IGNORE INTO email_campaigns
-                (lead_id, lead_email, company_name, contact_name, message_id, subject, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    lead.get("id"),
-                    email,
-                    lead.get("company_name"),
-                    lead.get("contact_name"),
-                    f"<suppressed.{uuid.uuid4().hex}@{domain}>",
-                    "suppressed",
-                    "suppressed",
-                ],
+            await _record_campaign(
+                db,
+                lead=lead,
+                email=email,
+                message_id=f"<suppressed.{uuid.uuid4().hex}@{domain}>",
+                subject="suppressed",
+                status="suppressed",
             )
             continue
 
         conf = float(lead.get("email_confidence") or 0)
         status_v = (lead.get("verification_status") or "").lower()
-        if status_v == "invalid" or conf < settings.min_email_confidence:
-            await db.execute(
-                """
-                INSERT OR IGNORE INTO email_campaigns
-                (lead_id, lead_email, company_name, contact_name, message_id, subject, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    lead.get("id"),
-                    email,
-                    lead.get("company_name"),
-                    lead.get("contact_name"),
-                    f"<invalid.{uuid.uuid4().hex}@{domain}>",
-                    "skipped",
-                    "invalid_mailbox" if status_v == "invalid" else "failed",
-                ],
+        if status_v == "invalid":
+            await _record_campaign(
+                db,
+                lead=lead,
+                email=email,
+                message_id=f"<invalid.{uuid.uuid4().hex}@{domain}>",
+                subject="skipped",
+                status="invalid_mailbox",
+                error="verification_status=invalid",
+            )
+            continue
+
+        # Allow verified/risky emails at the configured confidence floor.
+        # Do not permanently fail borderline leads — skip them so scrape can upgrade later.
+        if conf < settings.min_email_confidence and status_v not in {"valid", "risky"}:
+            await _record_campaign(
+                db,
+                lead=lead,
+                email=email,
+                message_id=f"<lowconf.{uuid.uuid4().hex}@{domain}>",
+                subject="skipped",
+                status="skipped",
+                error=f"email_confidence={conf} status={status_v or 'unverified'}",
             )
             continue
 
@@ -109,30 +159,37 @@ async def process_email_send_batch(
             text=body,
             message_id=msg_id,
         )
-        status = "sent" if result.get("success") else "failed"
-        await db.execute(
-            """
-            INSERT OR IGNORE INTO email_campaigns
-            (lead_id, lead_email, company_name, contact_name, message_id, subject, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                lead.get("id"),
-                email,
-                lead.get("company_name"),
-                lead.get("contact_name"),
-                result.get("id") or msg_id,
-                subject,
-                status,
-            ],
-        )
-        if status == "sent":
+        if result.get("success"):
+            await _record_campaign(
+                db,
+                lead=lead,
+                email=email,
+                message_id=result.get("id") or msg_id,
+                subject=subject,
+                status="sent",
+            )
             await db.execute(
                 "UPDATE leads SET email_sent_at = ? WHERE id = ?",
                 [datetime.now(timezone.utc).isoformat(), lead.get("id")],
             )
             sent += 1
             await asyncio.sleep(max(1, min(app_settings.email_delay_seconds, 5)))
+            continue
+
+        err = format_resend_error(result.get("error"))
+        if is_transient_resend_error(result):
+            # Leave lead in queue for the next cron tick / key fix
+            continue
+
+        await _record_campaign(
+            db,
+            lead=lead,
+            email=email,
+            message_id=msg_id,
+            subject=subject,
+            status="failed",
+            error=err,
+        )
     return sent
 
 
@@ -142,8 +199,6 @@ async def manually_send_to_lead(db: Database, lead_email: str, settings: Setting
     row = await db.fetch_one("SELECT * FROM leads WHERE lower(email) = ?", [email])
     if not row:
         return {"success": False, "error": "Lead not found"}
-    # temporarily process single
-    # mark not already sent by deleting failed? keep simple: try send if no successful campaign
     existing = await db.fetch_one(
         "SELECT id FROM email_campaigns WHERE lead_email = ? AND status = 'sent'",
         [email],
@@ -153,6 +208,12 @@ async def manually_send_to_lead(db: Database, lead_email: str, settings: Setting
     if await is_suppressed(db, email):
         return {"success": False, "error": "Email is suppressed"}
 
+    # Clear prior non-sent campaign rows so insert works and lead is not blocked
+    await db.execute(
+        "DELETE FROM email_campaigns WHERE lead_email = ? AND status != 'sent'",
+        [email],
+    )
+
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
     subject = (settings.email_subject or "Quick Question for {company_name}").replace(
         "{company_name}", row.get("company_name") or "your company"
@@ -160,49 +221,77 @@ async def manually_send_to_lead(db: Database, lead_email: str, settings: Setting
     body = generate_outreach_email(row.get("contact_name") or "", row.get("company_name") or "")
     msg_id = f"<manual.{row.get('id')}.{int(time.time())}@{domain}>"
     result = await send_via_resend(settings, to=email, subject=subject, text=body, message_id=msg_id)
-    status = "sent" if result.get("success") else "failed"
-    await db.execute(
-        """
-        INSERT OR IGNORE INTO email_campaigns
-        (lead_id, lead_email, company_name, contact_name, message_id, subject, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        [row.get("id"), email, row.get("company_name"), row.get("contact_name"), result.get("id") or msg_id, subject, status],
+    if not result.get("success"):
+        return {
+            "success": False,
+            "status": "failed",
+            "error": format_resend_error(result.get("error")),
+            "result": result,
+        }
+
+    await _record_campaign(
+        db,
+        lead=row,
+        email=email,
+        message_id=result.get("id") or msg_id,
+        subject=subject,
+        status="sent",
     )
-    if status == "sent":
-        await db.execute(
-            "UPDATE leads SET email_sent_at = ? WHERE id = ?",
-            [datetime.now(timezone.utc).isoformat(), row.get("id")],
-        )
-    return {"success": status == "sent", "status": status, "result": result}
+    await db.execute(
+        "UPDATE leads SET email_sent_at = ? WHERE id = ?",
+        [datetime.now(timezone.utc).isoformat(), row.get("id")],
+    )
+    return {"success": True, "status": "sent", "result": result}
 
 
-async def get_agent_status(db: Database) -> dict[str, Any]:
-    settings = await load_settings(db)
+async def get_agent_status(db: Database, settings: Settings | None = None) -> dict[str, Any]:
+    settings = settings or get_settings()
+    app_settings = await load_settings(db)
     pending = await db.fetch_one(
         """
         SELECT COUNT(*) AS c FROM leads
         WHERE email IS NOT NULL AND email != ''
           AND email NOT IN (SELECT lead_email FROM email_campaigns)
-          AND need_score >= 40
-        """
+          AND need_score >= ?
+        """,
+        [settings.min_need_score],
     )
     sent = await db.fetch_one(
         "SELECT COUNT(*) AS c FROM email_campaigns WHERE status = 'sent'"
     )
     failed = await db.fetch_one(
-        "SELECT COUNT(*) AS c FROM email_campaigns WHERE status != 'sent'"
+        "SELECT COUNT(*) AS c FROM email_campaigns WHERE status NOT IN ('sent', 'skipped', 'suppressed')"
     )
+    health = get_resend_health()
+    if health.get("ok") is None and settings.resend_api_key:
+        probe = await probe_resend(settings)
+        health = {"ok": probe.get("ok"), "last_error": probe.get("error") or "", "configured": True}
+    elif not settings.resend_api_key:
+        health = {"ok": False, "last_error": "RESEND_API_KEY missing", "configured": False}
+
+    message = "Auto email agent ready (Resend). In-app cron drains every 5 minutes when enabled."
+    if not health.get("ok"):
+        message = (
+            "Resend not ready: "
+            f"{health.get('last_error') or 'invalid or missing API key'}. "
+            "Update RESEND_API_KEY on Render, then call /api/email/drain-queue."
+        )
+
     return {
-        "auto_email_send": settings.auto_email_send,
-        "paused": not settings.auto_email_send,
+        "auto_email_send": app_settings.auto_email_send,
+        "paused": not app_settings.auto_email_send,
         "queue_pending": (pending or {}).get("c", 0),
         "sent_total": (sent or {}).get("c", 0),
         "failed_or_skipped": (failed or {}).get("c", 0),
-        "email_delay_seconds": settings.email_delay_seconds,
+        "email_delay_seconds": app_settings.email_delay_seconds,
+        "min_need_score": settings.min_need_score,
+        "min_email_confidence": settings.min_email_confidence,
+        "resend_configured": bool(settings.resend_api_key),
+        "resend_ok": health.get("ok"),
+        "resend_error": health.get("last_error") or "",
         "imap_configured": False,
         "live_replies": [],
-        "message": "Auto email agent ready (Resend). Cron sends batches every 5 minutes when enabled.",
+        "message": message,
     }
 
 

@@ -12,12 +12,15 @@ from app import __version__
 from app.api.routes import api_router
 from app.config import get_settings
 from app.db import close_db, init_db
+from app.services.email_scheduler import start_email_scheduler, stop_email_scheduler
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
+    start_email_scheduler()
     yield
+    await stop_email_scheduler()
     await close_db()
 
 

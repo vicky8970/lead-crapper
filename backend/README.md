@@ -40,5 +40,5 @@ arq app.workers.settings_arq.WorkerSettings
 
 - Geo: **global first**, India second
 - Auto-email: **same as TypeScript** (enabled by default, pause/resume, drain queue)
-- Quality gate: `need_score >= 40` and email confidence before send
+- Quality gate: `need_score >= MIN_NEED_SCORE` (default 20) and email confidence before send
 - Frontend: vanilla SPA kept

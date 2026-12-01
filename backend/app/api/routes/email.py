@@ -1,5 +1,3 @@
-import asyncio
-
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import rate_limit, require_api_key
@@ -24,7 +22,7 @@ router = APIRouter(tags=["email"])
 @router.get("/api/email/status")
 async def email_status(_: None = Depends(rate_limit)):
     db = await get_db()
-    return await get_agent_status(db)
+    return await get_agent_status(db, get_settings())
 
 
 @router.get("/api/email/campaigns")
@@ -102,11 +100,18 @@ async def email_drain(request: Request, _: None = Depends(rate_limit), __: None 
     except Exception:
         body = DrainQueueIn()
     batch = max(1, min(body.batch_size, 50))
-    asyncio.create_task(process_email_send_batch(db, batch, get_settings()))
+    sent = await process_email_send_batch(db, batch, get_settings())
+    status = await get_agent_status(db, get_settings())
     return {
-        "status": "draining",
-        "message": f"Dispatching up to {batch} emails from the queue now. Check /api/email/status for progress.",
+        "status": "drained",
+        "sent": sent,
+        "message": (
+            f"Sent {sent} email(s)."
+            if sent
+            else status.get("message") or "No emails sent from this drain."
+        ),
         "batch_size": batch,
+        "agent": status,
     }
 
 
