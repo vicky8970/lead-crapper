@@ -47,8 +47,14 @@ async def discover_leads_with_gemini(
         ],
         "generationConfig": {"temperature": 0.2},
     }
-    # Prefer flash models; fall back if one is unavailable.
-    models = ("gemini-2.0-flash", "gemini-1.5-flash", "gemini-flash-latest")
+    # Prefer current flash models; fall back if one is unavailable.
+    models = (
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-3.8-flash",
+    )
     try:
         async with httpx.AsyncClient(timeout=45.0) as client:
             last_status = None

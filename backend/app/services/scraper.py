@@ -232,15 +232,32 @@ async def scrape_pipeline(
 
     yield _sse("log", f"Starting qualified scrape (global-first). Target={target_count}. Prompt={intent.raw_prompt}")
 
-    # 1) Gemini structured discovery (optional)
-    yield _sse("log", "Channel 1/4: Gemini AI discovery…")
+    # 1) AI structured discovery (Gemini → OpenAI fallback)
+    yield _sse("log", "Channel 1/4: AI discovery (Gemini → OpenAI fallback)…")
     from app.services.discovery.gemini import get_last_gemini_error
+    from app.services.discovery.openai_discover import (
+        discover_leads_with_openai,
+        get_last_openai_error,
+    )
     from app.services.discovery.serper import get_last_serper_error
 
-    gemini_leads = await discover_leads_with_gemini(intent.raw_prompt, settings, limit=min(15, target_count))
+    gemini_leads = await discover_leads_with_gemini(
+        intent.raw_prompt, settings, limit=min(15, target_count)
+    )
     if not gemini_leads:
         err = get_last_gemini_error()
-        yield _sse("log", f"Gemini returned 0 leads{': ' + err if err else ''}. Continuing with free channels…")
+        yield _sse("log", f"Gemini empty{': ' + err if err else ''}. Trying OpenAI…")
+        gemini_leads = await discover_leads_with_openai(
+            intent.raw_prompt, settings, limit=min(15, target_count)
+        )
+        if not gemini_leads:
+            oerr = get_last_openai_error()
+            yield _sse(
+                "log",
+                f"OpenAI empty{': ' + oerr if oerr else ''}. Continuing with search/OSM…",
+            )
+        else:
+            yield _sse("log", f"OpenAI returned {len(gemini_leads)} candidates")
     for g in gemini_leads:
         g.setdefault("source_url", g.get("website") or "gemini://discovery")
         g.setdefault("website_status", "" if g.get("website") else "No Website (Web Dev Prospect)")

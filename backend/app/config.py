@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     redis_tls: bool = False
 
     gemini_api_key: str = ""
+    openai_api_key: str = ""
     serper_api_key: str = ""
     hunter_api_key: str = ""
     abstract_api_key: str = ""
