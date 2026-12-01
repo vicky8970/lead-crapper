@@ -26,12 +26,15 @@ from app.services.discovery.osm import discover_osm_businesses
 from app.services.parser import find_contact_page_urls, parse_html_deep
 from app.services.qualifier import qualify_lead, website_status_from_probe
 from app.services.search import discover_search_targets, interpret_lead_prompt
+from app.services.discovery.hunter import hunter_find_email
 from app.services.utils import (
     extract_domain,
     is_excluded_domain,
     is_strict_genuine_lead,
-    is_valid_india_directory_lead,
+    looks_like_fake_email,
+    normalize_linkedin_url,
     sanitize_string,
+    validate_genuine_phone,
 )
 from app.services.verifier import verify_business_email
 
@@ -134,6 +137,63 @@ def _sse(event_type: str, message: str = "", data: dict | None = None, valid_cou
     return payload
 
 
+async def _resolve_real_email(
+    lead: dict[str, Any],
+    settings: Settings,
+    *,
+    page_html: str = "",
+) -> dict[str, Any]:
+    """Crawl/Hunter enrichment — never invent emails."""
+    email = (lead.get("email") or "").strip().lower()
+    if email and looks_like_fake_email(email):
+        email = ""
+
+    # 1) Parse emails from already-fetched HTML
+    if not email and page_html:
+        from app.services.parser import parse_html_deep
+
+        parsed = parse_html_deep(page_html, lead.get("website") or lead.get("source_url") or "")
+        for candidate in parsed.get("emails") or ([parsed.get("email")] if parsed.get("email") else []):
+            c = (candidate or "").strip().lower()
+            if c and not looks_like_fake_email(c):
+                email = c
+                break
+
+    # 2) Crawl company website contact pages
+    website = lead.get("website") or ""
+    if not email and website.startswith("http") and not is_excluded_domain(extract_domain(website)):
+        parsed, html = await crawl_and_extract(website)
+        for candidate in parsed.get("emails") or ([parsed.get("email")] if parsed.get("email") else []):
+            c = (candidate or "").strip().lower()
+            if c and not looks_like_fake_email(c):
+                email = c
+                break
+        if not lead.get("phone") and parsed.get("phone") and validate_genuine_phone(parsed.get("phone")):
+            lead["phone"] = parsed["phone"]
+        if not lead.get("contact_name") and parsed.get("contact_name"):
+            lead["contact_name"] = parsed["contact_name"]
+        li = normalize_linkedin_url(parsed.get("linkedin") or "")
+        if li:
+            lead["linkedin"] = li
+        page_html = html or page_html
+
+    # 3) Hunter finder / domain search
+    domain = lead.get("domain") or extract_domain(website)
+    if not email and domain and not is_excluded_domain(domain):
+        found = await hunter_find_email(
+            settings,
+            domain=domain,
+            full_name=lead.get("contact_name") or "",
+            company=lead.get("company_name") or "",
+        )
+        if found and found.get("email") and not looks_like_fake_email(found["email"]):
+            email = found["email"]
+            lead["email_confidence"] = max(float(lead.get("email_confidence") or 0), float(found.get("score") or 0) / 100.0)
+
+    lead["email"] = email
+    return lead
+
+
 async def _enrich_and_gate(
     raw: dict[str, Any],
     *,
@@ -151,7 +211,7 @@ async def _enrich_and_gate(
         "website_status": raw.get("website_status") or "",
         "domain": extract_domain(raw.get("website") or raw.get("source_url") or ""),
         "address": sanitize_string(raw.get("address") or "", 250),
-        "linkedin": raw.get("linkedin") or "",
+        "linkedin": normalize_linkedin_url(raw.get("linkedin") or raw.get("source_url") or ""),
         "twitter": raw.get("twitter") or "",
         "instagram": raw.get("instagram") or "",
         "facebook": raw.get("facebook") or "",
@@ -159,28 +219,51 @@ async def _enrich_and_gate(
         "industry": raw.get("industry") or "",
         "source_prompt": prompt,
         "raw_json": raw.get("raw_json") or raw,
+        "email_confidence": 0.0,
     }
+
+    if not lead["company_name"]:
+        return None
 
     if lead["domain"] and is_excluded_domain(lead["domain"]) and "linkedin.com/in/" not in lead["source_url"]:
         return None
 
-    # Email verification / confidence
-    if lead["email"]:
-        v = await verify_business_email(lead["email"], settings)
-        lead["email"] = v.clean_email
-        lead["email_confidence"] = v.confidence
-        lead["verification_status"] = v.verification_status
-        lead["verified_at"] = v.checked_at
-        if v.verification_status == "invalid":
-            # Keep phone-first India directory leads even if email bad
-            if not is_valid_india_directory_lead(lead):
-                return None
-            lead["email"] = ""
-            lead["email_confidence"] = 0
-    else:
-        lead["email_confidence"] = 0
-        lead["verification_status"] = "unverified"
-        lead["verified_at"] = datetime.now(timezone.utc).isoformat()
+    # Drop placeholder phones from AI hallucinations
+    if lead["phone"] and not validate_genuine_phone(lead["phone"]):
+        lead["phone"] = ""
+
+    # LinkedIn is optional — never keep broken/fake profile URLs
+    lead["linkedin"] = normalize_linkedin_url(lead.get("linkedin") or "")
+
+    # Resolve a REAL email (website crawl + Hunter). Do not trust AI-invented emails alone.
+    ai_email = lead["email"]
+    if ai_email and looks_like_fake_email(ai_email):
+        lead["email"] = ""
+        ai_email = ""
+    lead = await _resolve_real_email(lead, settings, page_html=page_html)
+
+    # If AI provided an email, still verify it hard
+    if not lead.get("email") and ai_email and not looks_like_fake_email(ai_email):
+        lead["email"] = ai_email
+
+    if not lead.get("email"):
+        return None  # Email is mandatory
+
+    v = await verify_business_email(lead["email"], settings)
+    lead["email"] = v.clean_email
+    lead["email_confidence"] = max(float(lead.get("email_confidence") or 0), float(v.confidence or 0))
+    lead["verification_status"] = v.verification_status
+    lead["verified_at"] = v.checked_at
+
+    if (
+        looks_like_fake_email(lead["email"])
+        or v.verification_status == "invalid"
+        or v.confidence < settings.min_email_confidence
+        or v.is_role_based
+        or v.is_disposable
+        or v.is_placeholder
+    ):
+        return None
 
     # Qualification (need for development services)
     q = qualify_lead(lead, page_html=page_html, geo_priority=settings.geo_priority)
@@ -194,26 +277,14 @@ async def _enrich_and_gate(
         {
             "seed": raw if not isinstance(raw.get("raw_json"), dict) else raw.get("raw_json"),
             "qualification_reasons": q.reasons,
+            "email_source": "verified",
         }
     )[:8000]
 
-    # Soft gate: keep prospects that show development need + reachable contact.
-    has_email = bool(lead.get("email"))
-    has_phone = bool(lead.get("phone"))
-    no_website = "no website" in (lead.get("website_status") or "").lower() or not lead.get("website")
-    india_ok = is_valid_india_directory_lead(lead)
-    genuine = is_strict_genuine_lead(lead)
-
-    # Prefer qualified leads, but do not drop phone-only / no-website SMB prospects.
-    if genuine or india_ok:
-        return lead
-    if lead["need_score"] >= max(25, settings.min_need_score - 15) and (has_email or has_phone):
-        if not lead.get("contact_name"):
-            lead["contact_name"] = "Business Owner"
-        return lead
-    if no_website and has_phone and lead["need_score"] >= 20:
-        if not lead.get("contact_name"):
-            lead["contact_name"] = "Business Owner"
+    # Must still look like a real business lead
+    if is_strict_genuine_lead(lead) or (
+        lead["need_score"] >= 20 and lead.get("email") and lead.get("company_name")
+    ):
         return lead
     return None
 
@@ -230,10 +301,12 @@ async def scrape_pipeline(
     dedup = await load_dedup_sets(db)
     saved = 0
 
-    yield _sse("log", f"Starting qualified scrape (global-first). Target={target_count}. Prompt={intent.raw_prompt}")
+    yield _sse(
+        "log",
+        f"Starting email-required scrape (global-first). Target={target_count}. Prompt={intent.raw_prompt}",
+    )
+    yield _sse("log", "Rule: only save leads with real verified business emails. LinkedIn is optional.")
 
-    # 1) AI structured discovery (Gemini → OpenAI fallback)
-    yield _sse("log", "Channel 1/4: AI discovery (Gemini → OpenAI fallback)…")
     from app.services.discovery.gemini import get_last_gemini_error
     from app.services.discovery.openai_discover import (
         discover_leads_with_openai,
@@ -241,71 +314,30 @@ async def scrape_pipeline(
     )
     from app.services.discovery.serper import get_last_serper_error
 
-    gemini_leads = await discover_leads_with_gemini(
-        intent.raw_prompt, settings, limit=min(15, target_count)
-    )
-    if not gemini_leads:
-        err = get_last_gemini_error()
-        yield _sse("log", f"Gemini empty{': ' + err if err else ''}. Trying OpenAI…")
-        gemini_leads = await discover_leads_with_openai(
-            intent.raw_prompt, settings, limit=min(15, target_count)
-        )
-        if not gemini_leads:
-            oerr = get_last_openai_error()
-            yield _sse(
-                "log",
-                f"OpenAI empty{': ' + oerr if oerr else ''}. Continuing with search/OSM…",
-            )
-        else:
-            yield _sse("log", f"OpenAI returned {len(gemini_leads)} candidates")
-    for g in gemini_leads:
-        g.setdefault("source_url", g.get("website") or "gemini://discovery")
-        g.setdefault("website_status", "" if g.get("website") else "No Website (Web Dev Prospect)")
-        if g.get("reason_needed"):
-            g["source_prompt"] = f"{prompt} | {g['reason_needed']}"
-        lead = await _enrich_and_gate(g, prompt=prompt, settings=settings)
+    # 1) Search + website crawl FIRST (best source of real emails)
+    yield _sse("log", "Channel 1/4: Search + website contact crawl (real emails)…")
+    targets = await discover_search_targets(intent, settings)
+    serper_err = get_last_serper_error()
+    if serper_err:
+        yield _sse("log", f"Serper note: {serper_err}")
+    yield _sse("log", f"Search targets found: {len(targets)}")
+    for t in targets:
+        url = t.get("url") or ""
+        domain = extract_domain(url)
+        if not url or is_excluded_domain(domain):
+            continue
+        if "linkedin.com" in domain:
+            continue  # LinkedIn pages are not email sources
+        parsed, html = await crawl_and_extract(url)
+        parsed["source_prompt"] = prompt
+        parsed["source_url"] = url
+        if not parsed.get("company_name"):
+            parsed["company_name"] = sanitize_string(t.get("title") or domain, 150)
+        if not parsed.get("website"):
+            parsed["website"] = f"https://{domain}" if domain else url
+        lead = await _enrich_and_gate(parsed, prompt=prompt, settings=settings, page_html=html)
         if not lead or is_duplicate_lead(lead, dedup):
             continue
-        await insert_lead(db, lead)
-        register_seen_lead(lead, dedup)
-        saved += 1
-        yield _sse("lead", data=lead, valid_count=saved)
-        if saved >= target_count:
-            yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
-            return
-
-    # 2) OSM free discovery (global)
-    yield _sse("log", f"Channel 2/4: OpenStreetMap business discovery in {intent.location or 'default city'}…")
-    place = intent.location or ("New York, USA" if settings.geo_priority == "global" else "Mumbai, India")
-    osm_leads = await discover_osm_businesses(place, limit=40)
-    yield _sse("log", f"OSM candidates: {len(osm_leads)}")
-    rejected = 0
-    for o in osm_leads:
-        # Skip obvious chains/mega brands early
-        name = (o.get("company_name") or "").lower()
-        if any(x in name for x in ("7-eleven", "mcdonald", "starbucks", "walmart", "shell", "cvs")):
-            rejected += 1
-            continue
-        lead = await _enrich_and_gate(o, prompt=prompt, settings=settings)
-        if not lead:
-            rejected += 1
-            continue
-        if is_duplicate_lead(lead, dedup):
-            rejected += 1
-            continue
-        # Crawl website when present for emails
-        if lead.get("website"):
-            parsed, html = await crawl_and_extract(lead["website"])
-            if parsed.get("email"):
-                lead["email"] = parsed["email"]
-            if parsed.get("phone") and not lead.get("phone"):
-                lead["phone"] = parsed["phone"]
-            if parsed.get("contact_name") and not lead.get("contact_name"):
-                lead["contact_name"] = parsed["contact_name"]
-            lead = await _enrich_and_gate(lead, prompt=prompt, settings=settings, page_html=html)
-            if not lead or is_duplicate_lead(lead, dedup):
-                rejected += 1
-                continue
         try:
             await insert_lead(db, lead)
         except Exception as exc:
@@ -315,64 +347,119 @@ async def scrape_pipeline(
         saved += 1
         yield _sse(
             "lead",
-            message=f"OSM lead: {lead['company_name']} (need_score={lead['need_score']})",
+            message=f"Email lead: {lead['company_name']} <{lead['email']}>",
             data=lead,
             valid_count=saved,
         )
         if saved >= target_count:
-            yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
+            yield _sse("done", f"Reached target with {saved} email-verified leads.", valid_count=saved)
             return
-    yield _sse("log", f"OSM saved={saved}, rejected/skipped={rejected}")
+        await asyncio.sleep(0.35)
 
-    # 3) Search + site crawl
-    yield _sse("log", "Channel 3/4: Search + website contact crawl…")
-    targets = await discover_search_targets(intent, settings)
-    serper_err = get_last_serper_error()
-    if serper_err:
-        yield _sse("log", f"Serper issue: {serper_err}. Using Bing/OSM fallbacks.")
-    yield _sse("log", f"Search targets found: {len(targets)}")
-    for t in targets:
-        url = t.get("url") or ""
-        domain = extract_domain(url)
-        if not url or is_excluded_domain(domain):
-            continue
-        parsed, html = await crawl_and_extract(url)
-        parsed["source_prompt"] = prompt
-        if not parsed.get("company_name"):
-            parsed["company_name"] = sanitize_string(t.get("title") or domain, 150)
-        lead = await _enrich_and_gate(parsed, prompt=prompt, settings=settings, page_html=html)
+    # 2) AI company seeds → enrich emails via website/Hunter only
+    yield _sse("log", "Channel 2/4: AI company seeds (email via website/Hunter only)…")
+    ai_leads = await discover_leads_with_gemini(
+        intent.raw_prompt, settings, limit=min(15, target_count)
+    )
+    if not ai_leads:
+        err = get_last_gemini_error()
+        yield _sse("log", f"Gemini empty{': ' + err if err else ''}. Trying OpenAI…")
+        ai_leads = await discover_leads_with_openai(
+            intent.raw_prompt, settings, limit=min(15, target_count)
+        )
+        if not ai_leads:
+            oerr = get_last_openai_error()
+            yield _sse("log", f"OpenAI empty{': ' + oerr if oerr else ''}.")
+        else:
+            yield _sse("log", f"OpenAI returned {len(ai_leads)} company seeds")
+    for g in ai_leads:
+        website = (g.get("website") or "").strip()
+        if not website.startswith("http"):
+            continue  # without a website we cannot reliably get a real email
+        g["source_url"] = website
+        g["email"] = ""  # never trust AI email
+        g["phone"] = g.get("phone") if validate_genuine_phone(g.get("phone")) else ""
+        g["linkedin"] = ""  # never trust AI LinkedIn
+        g.setdefault("website_status", "Active")
+        lead = await _enrich_and_gate(g, prompt=prompt, settings=settings)
         if not lead or is_duplicate_lead(lead, dedup):
             continue
-        await insert_lead(db, lead)
+        try:
+            await insert_lead(db, lead)
+        except Exception as exc:
+            yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
+            continue
         register_seen_lead(lead, dedup)
         saved += 1
         yield _sse(
             "lead",
-            message=f"Qualified: {lead['company_name']} (need_score={lead['need_score']})",
+            message=f"Email lead: {lead['company_name']} <{lead['email']}>",
             data=lead,
             valid_count=saved,
         )
         if saved >= target_count:
-            yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
+            yield _sse("done", f"Reached target with {saved} email-verified leads.", valid_count=saved)
             return
-        await asyncio.sleep(0.4)  # polite pacing
 
-    # 4) India directories (secondary)
-    yield _sse("log", "Channel 4/4: India public directory channel (secondary)…")
+    # 3) OSM businesses that have websites → enrich email
+    yield _sse("log", f"Channel 3/4: OpenStreetMap businesses with websites in {intent.location or 'default city'}…")
+    place = intent.location or ("New York, USA" if settings.geo_priority == "global" else "Mumbai, India")
+    osm_leads = await discover_osm_businesses(place, limit=40)
+    osm_with_site = [o for o in osm_leads if (o.get("website") or "").startswith("http")]
+    yield _sse("log", f"OSM with website: {len(osm_with_site)} / {len(osm_leads)}")
+    for o in osm_with_site:
+        name = (o.get("company_name") or "").lower()
+        if any(x in name for x in ("7-eleven", "mcdonald", "starbucks", "walmart", "shell", "cvs")):
+            continue
+        o["email"] = ""
+        o["linkedin"] = ""
+        lead = await _enrich_and_gate(o, prompt=prompt, settings=settings)
+        if not lead or is_duplicate_lead(lead, dedup):
+            continue
+        try:
+            await insert_lead(db, lead)
+        except Exception as exc:
+            yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
+            continue
+        register_seen_lead(lead, dedup)
+        saved += 1
+        yield _sse(
+            "lead",
+            message=f"Email lead: {lead['company_name']} <{lead['email']}>",
+            data=lead,
+            valid_count=saved,
+        )
+        if saved >= target_count:
+            yield _sse("done", f"Reached target with {saved} email-verified leads.", valid_count=saved)
+            return
+
+    # 4) India directories — only if we can resolve a real email later via site/Hunter
+    yield _sse("log", "Channel 4/4: India directory seeds (email required via enrichment)…")
     city = intent.location or "Mumbai"
     india = await discover_india_directory_leads(intent.niche or prompt, city, settings, limit=20)
     for row in india:
+        row["email"] = ""
+        row["linkedin"] = ""
         lead = await _enrich_and_gate(row, prompt=prompt, settings=settings)
         if not lead or is_duplicate_lead(lead, dedup):
             continue
-        await insert_lead(db, lead)
+        try:
+            await insert_lead(db, lead)
+        except Exception as exc:
+            yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
+            continue
         register_seen_lead(lead, dedup)
         saved += 1
-        yield _sse("lead", data=lead, valid_count=saved)
+        yield _sse(
+            "lead",
+            message=f"Email lead: {lead['company_name']} <{lead['email']}>",
+            data=lead,
+            valid_count=saved,
+        )
         if saved >= target_count:
             break
 
-    yield _sse("done", f"Scrape finished. Saved {saved} qualified leads.", valid_count=saved)
+    yield _sse("done", f"Scrape finished. Saved {saved} email-verified leads.", valid_count=saved)
 
 
 async def run_autonomous_scrape_job(

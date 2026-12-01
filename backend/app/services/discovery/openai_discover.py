@@ -27,11 +27,12 @@ async def discover_leads_with_openai(
         return []
 
     system = (
-        "Return ONLY a JSON array of real SMB businesses that likely need website, "
-        "AI automation, CRM/ERP, mobile, or custom software development. "
-        "Prefer outdated/missing websites. "
+        "Return ONLY a JSON array of REAL existing SMB businesses (not invented). "
+        "Each business SHOULD include a real public website URL. "
+        "Do NOT invent emails, phone numbers, or LinkedIn URLs — use empty string if unknown. "
+        "Prefer businesses that may need website redesign, AI automation, CRM/ERP, or custom software. "
         "Keys: company_name, contact_name, email, phone, website, address, linkedin, reason_needed. "
-        "Use empty string when unknown. No markdown."
+        "No markdown."
     )
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:

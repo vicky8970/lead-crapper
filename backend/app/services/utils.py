@@ -142,14 +142,57 @@ def is_fake_or_generic_contact_name(contact: str, company: str = "") -> bool:
 def validate_linkedin_profile_url(url: str) -> bool:
     if not url:
         return False
-    return bool(re.search(r"linkedin\.com/in/[\w%-]+", url, re.I))
+    if "linkedin.com/404" in url.lower():
+        return False
+    m = re.search(r"linkedin\.com/in/([A-Za-z0-9_-]{3,100})", url, re.I)
+    if not m:
+        return False
+    slug = m.group(1).lower()
+    if slug in {"in", "pub", "dir", "404", "unavailable", "company"}:
+        return False
+    return True
+
+
+def normalize_linkedin_url(url: str) -> str:
+    if not validate_linkedin_profile_url(url):
+        return ""
+    m = re.search(r"(https?://(?:www\.)?linkedin\.com/in/[A-Za-z0-9_-]+)", url, re.I)
+    return m.group(1) if m else ""
 
 
 def validate_genuine_phone(phone: str | None) -> bool:
     if not phone:
         return False
     digits = "".join(c for c in phone if c.isdigit())
-    return 7 <= len(digits) <= 15
+    if not (7 <= len(digits) <= 15):
+        return False
+    # Reject Hollywood/placeholder numbers
+    if re.search(r"555[-.\s]?0\d{2}", phone) or "555012" in digits or "555555" in digits:
+        return False
+    if digits.endswith("5551212") or digits[-7:] == "5550100":
+        return False
+    return True
+
+
+def looks_like_fake_email(email: str) -> bool:
+    e = (email or "").lower().strip()
+    if not e or "@" not in e:
+        return True
+    local, _, domain = e.partition("@")
+    fake_local = {
+        "test", "testing", "fake", "sample", "example", "noreply", "no-reply",
+        "donotreply", "user", "username", "email", "mail", "abc", "xyz",
+        "asdf", "qwerty", "admin", "root", "info", "contact", "sales", "support",
+    }
+    if local in fake_local:
+        return True
+    if re.search(r"(test|fake|sample|example|noreply|placeholder)", local):
+        return True
+    if domain in PLACEHOLDER_DOMAINS or domain in DISPOSABLE_DOMAINS:
+        return True
+    if domain.endswith(".invalid") or domain.endswith(".example"):
+        return True
+    return False
 
 
 def validate_genuine_email(email: str) -> bool:

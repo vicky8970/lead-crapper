@@ -29,11 +29,13 @@ async def discover_leads_with_gemini(
         return []
 
     system = (
-        "Return ONLY a JSON array of SMB businesses that likely need website, "
-        "AI automation, CRM/ERP, mobile, or custom software development. "
-        "Prefer companies with outdated/missing websites or public hiring/RFP signals. "
-        "Each object keys: company_name, contact_name, email, phone, website, address, "
-        "linkedin, reason_needed. Use empty string when unknown. No markdown."
+        "Return ONLY a JSON array of REAL existing SMB businesses (not invented). "
+        "Each business MUST include a real public website URL if known. "
+        "Do NOT invent emails, phone numbers, or LinkedIn URLs. "
+        "If unknown, leave email/phone/linkedin as empty strings. "
+        "Prefer businesses that may need website redesign, AI automation, CRM/ERP, or custom software. "
+        "Keys: company_name, contact_name, email, phone, website, address, linkedin, reason_needed. "
+        "No markdown."
     )
     body = {
         "contents": [
