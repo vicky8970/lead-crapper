@@ -9,13 +9,23 @@ import httpx
 from app.config import Settings
 
 
+_LAST_GEMINI_ERROR = ""
+
+
+def get_last_gemini_error() -> str:
+    return _LAST_GEMINI_ERROR
+
+
 async def discover_leads_with_gemini(
     prompt: str,
     settings: Settings,
     *,
     limit: int = 15,
 ) -> list[dict[str, Any]]:
+    global _LAST_GEMINI_ERROR
+    _LAST_GEMINI_ERROR = ""
     if not settings.gemini_api_key:
+        _LAST_GEMINI_ERROR = "GEMINI_API_KEY missing"
         return []
 
     system = (
@@ -37,24 +47,35 @@ async def discover_leads_with_gemini(
         ],
         "generationConfig": {"temperature": 0.2},
     }
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash:generateContent?key={settings.gemini_api_key}"
-    )
+    # Prefer flash models; fall back if one is unavailable.
+    models = ("gemini-2.0-flash", "gemini-1.5-flash", "gemini-flash-latest")
     try:
         async with httpx.AsyncClient(timeout=45.0) as client:
-            r = await client.post(url, json=body)
-            if r.status_code != 200:
-                return []
-            data = r.json()
-            text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-            )
-            return _parse_json_array(text)
-    except Exception:
+            last_status = None
+            last_text = ""
+            for model in models:
+                url = (
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model}:generateContent?key={settings.gemini_api_key}"
+                )
+                r = await client.post(url, json=body)
+                last_status, last_text = r.status_code, r.text[:220]
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+                text = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                )
+                parsed = _parse_json_array(text)
+                if parsed:
+                    return parsed
+            _LAST_GEMINI_ERROR = f"Gemini HTTP {last_status}: {last_text}"
+            return []
+    except Exception as exc:
+        _LAST_GEMINI_ERROR = str(exc)[:160]
         return []
 
 

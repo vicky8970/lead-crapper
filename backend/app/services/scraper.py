@@ -197,17 +197,25 @@ async def _enrich_and_gate(
         }
     )[:8000]
 
-    if lead["need_score"] < settings.min_need_score:
-        return None
-
+    # Soft gate: keep prospects that show development need + reachable contact.
+    has_email = bool(lead.get("email"))
+    has_phone = bool(lead.get("phone"))
+    no_website = "no website" in (lead.get("website_status") or "").lower() or not lead.get("website")
     india_ok = is_valid_india_directory_lead(lead)
     genuine = is_strict_genuine_lead(lead)
-    if not genuine and not india_ok:
-        # Allow OSM no-email prospects with strong need score + phone
-        if lead["need_score"] >= 55 and lead.get("phone"):
-            return lead
-        return None
-    return lead
+
+    # Prefer qualified leads, but do not drop phone-only / no-website SMB prospects.
+    if genuine or india_ok:
+        return lead
+    if lead["need_score"] >= max(25, settings.min_need_score - 15) and (has_email or has_phone):
+        if not lead.get("contact_name"):
+            lead["contact_name"] = "Business Owner"
+        return lead
+    if no_website and has_phone and lead["need_score"] >= 20:
+        if not lead.get("contact_name"):
+            lead["contact_name"] = "Business Owner"
+        return lead
+    return None
 
 
 async def scrape_pipeline(
@@ -226,7 +234,13 @@ async def scrape_pipeline(
 
     # 1) Gemini structured discovery (optional)
     yield _sse("log", "Channel 1/4: Gemini AI discovery…")
+    from app.services.discovery.gemini import get_last_gemini_error
+    from app.services.discovery.serper import get_last_serper_error
+
     gemini_leads = await discover_leads_with_gemini(intent.raw_prompt, settings, limit=min(15, target_count))
+    if not gemini_leads:
+        err = get_last_gemini_error()
+        yield _sse("log", f"Gemini returned 0 leads{': ' + err if err else ''}. Continuing with free channels…")
     for g in gemini_leads:
         g.setdefault("source_url", g.get("website") or "gemini://discovery")
         g.setdefault("website_status", "" if g.get("website") else "No Website (Web Dev Prospect)")
@@ -244,12 +258,23 @@ async def scrape_pipeline(
             return
 
     # 2) OSM free discovery (global)
-    yield _sse("log", "Channel 2/4: OpenStreetMap business discovery…")
+    yield _sse("log", f"Channel 2/4: OpenStreetMap business discovery in {intent.location or 'default city'}…")
     place = intent.location or ("New York, USA" if settings.geo_priority == "global" else "Mumbai, India")
-    osm_leads = await discover_osm_businesses(place, limit=30)
+    osm_leads = await discover_osm_businesses(place, limit=40)
+    yield _sse("log", f"OSM candidates: {len(osm_leads)}")
+    rejected = 0
     for o in osm_leads:
+        # Skip obvious chains/mega brands early
+        name = (o.get("company_name") or "").lower()
+        if any(x in name for x in ("7-eleven", "mcdonald", "starbucks", "walmart", "shell", "cvs")):
+            rejected += 1
+            continue
         lead = await _enrich_and_gate(o, prompt=prompt, settings=settings)
-        if not lead or is_duplicate_lead(lead, dedup):
+        if not lead:
+            rejected += 1
+            continue
+        if is_duplicate_lead(lead, dedup):
+            rejected += 1
             continue
         # Crawl website when present for emails
         if lead.get("website"):
@@ -262,18 +287,33 @@ async def scrape_pipeline(
                 lead["contact_name"] = parsed["contact_name"]
             lead = await _enrich_and_gate(lead, prompt=prompt, settings=settings, page_html=html)
             if not lead or is_duplicate_lead(lead, dedup):
+                rejected += 1
                 continue
-        await insert_lead(db, lead)
+        try:
+            await insert_lead(db, lead)
+        except Exception as exc:
+            yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
+            continue
         register_seen_lead(lead, dedup)
         saved += 1
-        yield _sse("lead", data=lead, valid_count=saved)
+        yield _sse(
+            "lead",
+            message=f"OSM lead: {lead['company_name']} (need_score={lead['need_score']})",
+            data=lead,
+            valid_count=saved,
+        )
         if saved >= target_count:
             yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
             return
+    yield _sse("log", f"OSM saved={saved}, rejected/skipped={rejected}")
 
     # 3) Search + site crawl
     yield _sse("log", "Channel 3/4: Search + website contact crawl…")
     targets = await discover_search_targets(intent, settings)
+    serper_err = get_last_serper_error()
+    if serper_err:
+        yield _sse("log", f"Serper issue: {serper_err}. Using Bing/OSM fallbacks.")
+    yield _sse("log", f"Search targets found: {len(targets)}")
     for t in targets:
         url = t.get("url") or ""
         domain = extract_domain(url)

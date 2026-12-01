@@ -36,7 +36,7 @@ async def discover_osm_businesses(
     place: str,
     *,
     amenity: str | None = None,
-    radius_m: int = 4000,
+    radius_m: int = 6000,
     limit: int = 30,
 ) -> list[dict[str, Any]]:
     """
@@ -45,14 +45,24 @@ async def discover_osm_businesses(
     """
     coords = await geocode_place(place)
     if not coords:
+        # Fallback geocode attempts
+        for alt in (f"{place}, USA", place.split(",")[0].strip()):
+            if alt and alt != place:
+                coords = await geocode_place(alt)
+                if coords:
+                    break
+    if not coords:
         return []
 
     filters = [
         'node["shop"]',
         'node["office"]',
         'node["craft"]',
+        'node["amenity"="restaurant"]',
+        'node["amenity"="cafe"]',
         'way["shop"]',
         'way["office"]',
+        'way["craft"]',
     ]
     if amenity:
         filters.append(f'node["amenity"="{amenity}"]')
@@ -62,16 +72,25 @@ async def discover_osm_businesses(
     union = "".join(f"{f}{around};" for f in filters)
     query = f"[out:json][timeout:45];({union});out center tags {limit};"
 
+    endpoints = (
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+    )
+    elements: list[dict[str, Any]] = []
     try:
         async with httpx.AsyncClient(timeout=60.0, headers={"User-Agent": USER_AGENT}) as client:
-            r = await client.post(
-                "https://overpass-api.de/api/interpreter",
-                content=query.encode("utf-8"),
-            )
-            if r.status_code != 200:
-                return []
-            elements = (r.json() or {}).get("elements") or []
+            for ep in endpoints:
+                try:
+                    r = await client.post(ep, content=query.encode("utf-8"))
+                    if r.status_code == 200:
+                        elements = (r.json() or {}).get("elements") or []
+                        if elements:
+                            break
+                except Exception:
+                    continue
     except Exception:
+        return []
+    if not elements:
         return []
 
     leads: list[dict[str, Any]] = []

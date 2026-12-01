@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.config import Settings
+from app.services.discovery.bing import bing_html_search
 from app.services.discovery.directories import duckduckgo_html_search
 from app.services.discovery.serper import serper_search
 
@@ -30,23 +31,52 @@ GLOBAL_CITIES = [
     "Austin, USA",
 ]
 
+STOP_WORDS = {
+    "needing", "need", "needs", "looking", "for", "website", "development",
+    "outdated", "without", "with", "owner", "ceo", "president", "founder",
+}
+
 
 def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIntent:
     raw = (prompt or "").strip()
     lower = raw.lower()
     no_website = any(
         x in lower
-        for x in ("no website", "without website", "outdated website", "needs website")
+        for x in ("no website", "without website", "outdated website", "needs website", "needing website")
     )
     justdial = any(x in lower for x in ("justdial", "sulekha", "indiamart", "india"))
     maps = "maps" in lower or "near me" in lower
 
-    # crude location extraction: "... in <location>"
     loc = ""
-    m = re.search(r"\bin\s+([A-Za-z0-9,\s]+)$", raw, re.I)
+    m = re.search(
+        r"\bin\s+([A-Za-z][A-Za-z\s]+(?:,\s*[A-Za-z\s]+)?)"
+        r"(?=\s+(?:needing|need|needs|without|outdated|looking|owner|ceo|$))",
+        raw,
+        re.I,
+    )
+    if not m:
+        m = re.search(r"\bin\s+([A-Za-z][A-Za-z\s,]{1,60})$", raw, re.I)
     if m:
-        loc = m.group(1).strip()
-    niche = re.sub(r"\bin\s+[A-Za-z0-9,\s]+$", "", raw, flags=re.I).strip() or raw
+        loc = " ".join(w for w in m.group(1).strip().split() if w.lower() not in STOP_WORDS)
+    niche = raw
+    if m:
+        niche = (raw[: m.start()] + raw[m.end() :]).strip(" ,-|")
+    niche = re.sub(
+        r"\b(needing|need|needs|without|outdated)\s+website\b",
+        "",
+        niche,
+        flags=re.I,
+    ).strip(" ,-|") or "small businesses"
+
+    # LinkedIn dorks → convert into normal local-business queries
+    if "linkedin.com" in lower or "site:linkedin" in lower:
+        niche = re.sub(r"site:\S+", "", niche, flags=re.I)
+        niche = re.sub(r'["()]', " ", niche)
+        niche = re.sub(r"\b(OR|AND|Owner|President|CEO|United States)\b", " ", niche, flags=re.I)
+        niche = re.sub(r"\s+", " ", niche).strip() or "local businesses"
+        if not loc:
+            loc = "United States" if "united states" in lower else ("Dubai" if "dubai" in lower else "")
+        no_website = True
 
     queries: list[str] = []
     if geo_priority == "global":
@@ -56,10 +86,10 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
 
     for place in base_locs:
         queries.append(f"{niche} {place} contact email")
-        queries.append(f"{niche} {place} outdated website OR \"no website\"")
-        queries.append(f"{niche} {place} \"looking for developer\" OR \"need website\"")
+        queries.append(f"{niche} {place} small business website")
+        queries.append(f"{niche} {place} \"no website\" OR \"coming soon\"")
         if no_website:
-            queries.append(f"{niche} {place} without website owner email")
+            queries.append(f"{niche} {place} without website phone")
 
     return PromptIntent(
         raw_prompt=raw,
@@ -75,14 +105,19 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
 async def discover_search_targets(intent: PromptIntent, settings: Settings) -> list[dict]:
     targets: list[dict] = []
     gl = "us" if settings.geo_priority == "global" else "in"
+    api_notes: list[str] = []
     for q in intent.synthesized_queries:
         hits = await serper_search(q, settings, num=8, gl=gl)
+        if not hits:
+            hits = await bing_html_search(q, limit=8)
         if not hits:
             hits = await duckduckgo_html_search(q, limit=8)
         for h in hits:
             targets.append({**h, "query": q})
         if len(targets) >= 40:
             break
+    if not targets and settings.serper_api_key:
+        api_notes.append("serper_empty_or_no_credits")
     # de-dupe by url
     seen: set[str] = set()
     uniq: list[dict] = []
@@ -92,3 +127,4 @@ async def discover_search_targets(intent: PromptIntent, settings: Settings) -> l
             seen.add(u)
             uniq.append(t)
     return uniq
+
