@@ -1,0 +1,85 @@
+# Render Blueprint — LeadScraper AI Python API
+# Dashboard: connect this repo and use Docker runtime.
+# Set DB_BACKEND=d1 and Cloudflare credentials in Render env.
+# Redis: add Render Redis and set REDIS_URL; run a second service for ARQ worker.
+
+services:
+  - type: web
+    name: lead-scraper-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DB_BACKEND
+        value: d1
+      - key: GEO_PRIORITY
+        value: global
+      - key: AUTO_EMAIL_SEND
+        value: "true"
+      - key: DAILY_TARGET_DEFAULT
+        value: "25"
+      - key: API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_D1_DATABASE_ID
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: NOTIFY_EMAIL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: HUNTER_API_KEY
+        sync: false
+
+  - type: worker
+    name: lead-scraper-worker
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    dockerCommand: arq app.workers.settings_arq.WorkerSettings
+    envVars:
+      - fromService:
+          type: web
+          name: lead-scraper-api
+          envVarKey: APP_ENV
+      - key: DB_BACKEND
+        value: d1
+      - key: GEO_PRIORITY
+        value: global
+      - key: AUTO_EMAIL_SEND
+        value: "true"
+      - key: API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_D1_DATABASE_ID
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: HUNTER_API_KEY
+        sync: false

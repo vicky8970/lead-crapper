@@ -1,0 +1,336 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
+from urllib.robotparser import RobotFileParser
+
+import httpx
+
+from app.config import Settings, get_settings
+from app.db.base import Database
+from app.db.repository import (
+    insert_lead,
+    is_duplicate_lead,
+    load_dedup_sets,
+    load_settings,
+    register_seen_lead,
+    save_settings,
+)
+from app.services.discovery.directories import discover_india_directory_leads
+from app.services.discovery.gemini import discover_leads_with_gemini
+from app.services.discovery.osm import discover_osm_businesses
+from app.services.parser import find_contact_page_urls, parse_html_deep
+from app.services.qualifier import qualify_lead, website_status_from_probe
+from app.services.search import discover_search_targets, interpret_lead_prompt
+from app.services.utils import (
+    extract_domain,
+    is_excluded_domain,
+    is_strict_genuine_lead,
+    is_valid_india_directory_lead,
+    sanitize_string,
+)
+from app.services.verifier import verify_business_email
+
+USER_AGENT = "LeadScraperAI/2.0 (+https://localhost; respectful-research-bot)"
+_robots_cache: dict[str, RobotFileParser] = {}
+
+
+async def _allowed_by_robots(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+        base = f"{parsed.scheme}://{parsed.netloc}"
+        if base not in _robots_cache:
+            rp = RobotFileParser()
+            robots_url = f"{base}/robots.txt"
+            async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
+                r = await client.get(robots_url)
+                if r.status_code >= 400:
+                    # If robots missing, be conservative but allow homepage-level fetches
+                    rp.parse("")
+                else:
+                    rp.parse(r.text.splitlines())
+            _robots_cache[base] = rp
+        return _robots_cache[base].can_fetch(USER_AGENT, url)
+    except Exception:
+        return True
+
+
+async def fetch_page_html(url: str) -> tuple[str, str, bool, str]:
+    """Returns html, final_url, ok, error."""
+    if not url.startswith("http"):
+        return "", url, False, "invalid_url"
+    if not await _allowed_by_robots(url):
+        return "", url, False, "robots_disallowed"
+    try:
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=True,
+            headers={"User-Agent": USER_AGENT},
+        ) as client:
+            r = await client.get(url)
+            if r.status_code >= 400:
+                return "", str(r.url), False, f"http_{r.status_code}"
+            ctype = r.headers.get("content-type", "")
+            if "text/html" not in ctype and "application/xhtml" not in ctype:
+                return "", str(r.url), False, "not_html"
+            return r.text, str(r.url), True, ""
+    except Exception as e:
+        return "", url, False, str(e)[:120]
+
+
+async def crawl_and_extract(url: str) -> tuple[dict[str, Any], str]:
+    html, final_url, ok, err = await fetch_page_html(url)
+    status = website_status_from_probe(ok, final_url, err)
+    if not ok:
+        return {
+            "company_name": "",
+            "contact_name": "",
+            "email": "",
+            "phone": "",
+            "website": final_url if final_url.startswith("http") else "",
+            "website_status": status,
+            "source_url": url,
+            "linkedin": "",
+            "twitter": "",
+            "instagram": "",
+            "facebook": "",
+            "address": "",
+        }, ""
+
+    parsed = parse_html_deep(html, final_url)
+    # Follow a couple of contact pages
+    for contact_url in find_contact_page_urls(html, final_url, limit=2):
+        c_html, c_final, c_ok, _ = await fetch_page_html(contact_url)
+        if not c_ok:
+            continue
+        c_parsed = parse_html_deep(c_html, c_final)
+        if not parsed.get("email") and c_parsed.get("email"):
+            parsed["email"] = c_parsed["email"]
+            parsed["emails"] = c_parsed.get("emails") or [c_parsed["email"]]
+        if not parsed.get("phone") and c_parsed.get("phone"):
+            parsed["phone"] = c_parsed["phone"]
+        if not parsed.get("contact_name") and c_parsed.get("contact_name"):
+            parsed["contact_name"] = c_parsed["contact_name"]
+        for k in ("linkedin", "twitter", "instagram", "facebook"):
+            if not parsed.get(k) and c_parsed.get(k):
+                parsed[k] = c_parsed[k]
+    parsed["website_status"] = status
+    parsed["source_url"] = url
+    return parsed, html
+
+
+def _sse(event_type: str, message: str = "", data: dict | None = None, valid_count: int | None = None) -> dict:
+    payload: dict[str, Any] = {"type": event_type}
+    if message:
+        payload["message"] = message
+    if data is not None:
+        payload["data"] = data
+    if valid_count is not None:
+        payload["valid_count"] = valid_count
+    return payload
+
+
+async def _enrich_and_gate(
+    raw: dict[str, Any],
+    *,
+    prompt: str,
+    settings: Settings,
+    page_html: str = "",
+) -> dict[str, Any] | None:
+    lead = {
+        "source_url": raw.get("source_url") or "",
+        "company_name": sanitize_string(raw.get("company_name") or "", 200),
+        "contact_name": sanitize_string(raw.get("contact_name") or "", 120),
+        "email": (raw.get("email") or "").strip().lower(),
+        "phone": sanitize_string(raw.get("phone") or "", 40),
+        "website": raw.get("website") or "",
+        "website_status": raw.get("website_status") or "",
+        "domain": extract_domain(raw.get("website") or raw.get("source_url") or ""),
+        "address": sanitize_string(raw.get("address") or "", 250),
+        "linkedin": raw.get("linkedin") or "",
+        "twitter": raw.get("twitter") or "",
+        "instagram": raw.get("instagram") or "",
+        "facebook": raw.get("facebook") or "",
+        "location": raw.get("location") or raw.get("address") or "",
+        "industry": raw.get("industry") or "",
+        "source_prompt": prompt,
+        "raw_json": raw.get("raw_json") or raw,
+    }
+
+    if lead["domain"] and is_excluded_domain(lead["domain"]) and "linkedin.com/in/" not in lead["source_url"]:
+        return None
+
+    # Email verification / confidence
+    if lead["email"]:
+        v = await verify_business_email(lead["email"], settings)
+        lead["email"] = v.clean_email
+        lead["email_confidence"] = v.confidence
+        lead["verification_status"] = v.verification_status
+        lead["verified_at"] = v.checked_at
+        if v.verification_status == "invalid":
+            # Keep phone-first India directory leads even if email bad
+            if not is_valid_india_directory_lead(lead):
+                return None
+            lead["email"] = ""
+            lead["email_confidence"] = 0
+    else:
+        lead["email_confidence"] = 0
+        lead["verification_status"] = "unverified"
+        lead["verified_at"] = datetime.now(timezone.utc).isoformat()
+
+    # Qualification (need for development services)
+    q = qualify_lead(lead, page_html=page_html, geo_priority=settings.geo_priority)
+    lead["need_score"] = q.need_score
+    lead["need_tags"] = ",".join(q.need_tags)
+    lead["industry"] = q.industry or lead["industry"]
+    lead["location"] = q.location or lead["location"]
+    lead["company_size_band"] = q.company_size_band
+    lead["score"] = q.need_score
+    lead["raw_json"] = json.dumps(
+        {
+            "seed": raw if not isinstance(raw.get("raw_json"), dict) else raw.get("raw_json"),
+            "qualification_reasons": q.reasons,
+        }
+    )[:8000]
+
+    if lead["need_score"] < settings.min_need_score:
+        return None
+
+    india_ok = is_valid_india_directory_lead(lead)
+    genuine = is_strict_genuine_lead(lead)
+    if not genuine and not india_ok:
+        # Allow OSM no-email prospects with strong need score + phone
+        if lead["need_score"] >= 55 and lead.get("phone"):
+            return lead
+        return None
+    return lead
+
+
+async def scrape_pipeline(
+    prompt: str,
+    db: Database,
+    settings: Settings | None = None,
+    target_count: int = 25,
+) -> AsyncIterator[dict[str, Any]]:
+    settings = settings or get_settings()
+    target_count = max(1, min(int(target_count or settings.daily_target_default), 200))
+    intent = interpret_lead_prompt(prompt, settings.geo_priority)
+    dedup = await load_dedup_sets(db)
+    saved = 0
+
+    yield _sse("log", f"Starting qualified scrape (global-first). Target={target_count}. Prompt={intent.raw_prompt}")
+
+    # 1) Gemini structured discovery (optional)
+    yield _sse("log", "Channel 1/4: Gemini AI discovery…")
+    gemini_leads = await discover_leads_with_gemini(intent.raw_prompt, settings, limit=min(15, target_count))
+    for g in gemini_leads:
+        g.setdefault("source_url", g.get("website") or "gemini://discovery")
+        g.setdefault("website_status", "" if g.get("website") else "No Website (Web Dev Prospect)")
+        if g.get("reason_needed"):
+            g["source_prompt"] = f"{prompt} | {g['reason_needed']}"
+        lead = await _enrich_and_gate(g, prompt=prompt, settings=settings)
+        if not lead or is_duplicate_lead(lead, dedup):
+            continue
+        await insert_lead(db, lead)
+        register_seen_lead(lead, dedup)
+        saved += 1
+        yield _sse("lead", data=lead, valid_count=saved)
+        if saved >= target_count:
+            yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
+            return
+
+    # 2) OSM free discovery (global)
+    yield _sse("log", "Channel 2/4: OpenStreetMap business discovery…")
+    place = intent.location or ("New York, USA" if settings.geo_priority == "global" else "Mumbai, India")
+    osm_leads = await discover_osm_businesses(place, limit=30)
+    for o in osm_leads:
+        lead = await _enrich_and_gate(o, prompt=prompt, settings=settings)
+        if not lead or is_duplicate_lead(lead, dedup):
+            continue
+        # Crawl website when present for emails
+        if lead.get("website"):
+            parsed, html = await crawl_and_extract(lead["website"])
+            if parsed.get("email"):
+                lead["email"] = parsed["email"]
+            if parsed.get("phone") and not lead.get("phone"):
+                lead["phone"] = parsed["phone"]
+            if parsed.get("contact_name") and not lead.get("contact_name"):
+                lead["contact_name"] = parsed["contact_name"]
+            lead = await _enrich_and_gate(lead, prompt=prompt, settings=settings, page_html=html)
+            if not lead or is_duplicate_lead(lead, dedup):
+                continue
+        await insert_lead(db, lead)
+        register_seen_lead(lead, dedup)
+        saved += 1
+        yield _sse("lead", data=lead, valid_count=saved)
+        if saved >= target_count:
+            yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
+            return
+
+    # 3) Search + site crawl
+    yield _sse("log", "Channel 3/4: Search + website contact crawl…")
+    targets = await discover_search_targets(intent, settings)
+    for t in targets:
+        url = t.get("url") or ""
+        domain = extract_domain(url)
+        if not url or is_excluded_domain(domain):
+            continue
+        parsed, html = await crawl_and_extract(url)
+        parsed["source_prompt"] = prompt
+        if not parsed.get("company_name"):
+            parsed["company_name"] = sanitize_string(t.get("title") or domain, 150)
+        lead = await _enrich_and_gate(parsed, prompt=prompt, settings=settings, page_html=html)
+        if not lead or is_duplicate_lead(lead, dedup):
+            continue
+        await insert_lead(db, lead)
+        register_seen_lead(lead, dedup)
+        saved += 1
+        yield _sse(
+            "lead",
+            message=f"Qualified: {lead['company_name']} (need_score={lead['need_score']})",
+            data=lead,
+            valid_count=saved,
+        )
+        if saved >= target_count:
+            yield _sse("done", f"Reached target with {saved} qualified leads.", valid_count=saved)
+            return
+        await asyncio.sleep(0.4)  # polite pacing
+
+    # 4) India directories (secondary)
+    yield _sse("log", "Channel 4/4: India public directory channel (secondary)…")
+    city = intent.location or "Mumbai"
+    india = await discover_india_directory_leads(intent.niche or prompt, city, settings, limit=20)
+    for row in india:
+        lead = await _enrich_and_gate(row, prompt=prompt, settings=settings)
+        if not lead or is_duplicate_lead(lead, dedup):
+            continue
+        await insert_lead(db, lead)
+        register_seen_lead(lead, dedup)
+        saved += 1
+        yield _sse("lead", data=lead, valid_count=saved)
+        if saved >= target_count:
+            break
+
+    yield _sse("done", f"Scrape finished. Saved {saved} qualified leads.", valid_count=saved)
+
+
+async def run_autonomous_scrape_job(
+    db: Database,
+    query: str,
+    target: int,
+    settings: Settings | None = None,
+) -> int:
+    settings = settings or get_settings()
+    count = 0
+    async for event in scrape_pipeline(query, db, settings, target_count=target):
+        if event.get("type") == "lead":
+            count += 1
+    app_settings = await load_settings(db)
+    app_settings.last_run_date = datetime.now(timezone.utc).date().isoformat()
+    app_settings.last_run_key = f"{app_settings.last_run_date}_{app_settings.schedule_time}"
+    await save_settings(db, app_settings)
+    return count

@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import re
+from urllib.parse import urlparse
+
+from email_validator import EmailNotValidError, validate_email
+
+EXCLUDE_DOMAINS = {
+    "linkedin.com", "facebook.com", "twitter.com", "x.com", "instagram.com",
+    "wikipedia.org", "indeed.com", "glassdoor.com", "youtube.com", "upwork.com",
+    "fiverr.com", "google.com", "yahoo.com", "bing.com", "duckduckgo.com",
+    "github.com", "microsoft.com", "apple.com", "stackoverflow.com", "adobe.com",
+    "amazon.com", "quora.com", "reddit.com", "medium.com", "whatsapp.com",
+    "telegram.org", "discord.com", "slack.com", "zoom.us", "crunchbase.com",
+    "signalhire.com", "rocketreach.co", "zoominfo.com", "lusha.com", "apollo.io",
+    "hunter.io", "yelp.com", "yellowpages.com", "justdial.com", "sulekha.com",
+    "indiamart.com", "wixpress.com", "shopify.com", "wordpress.com",
+}
+
+MEGA_ENTERPRISE_NAMES = {
+    "netflix", "amazon", "apple", "microsoft", "google", "meta", "facebook",
+    "tesla", "walmart", "target", "costco", "boeing", "jpmorgan",
+}
+
+ROLE_LOCAL_PARTS = {
+    "info", "contact", "support", "sales", "hello", "admin", "office", "help",
+    "service", "team", "hr", "careers", "jobs", "press", "media", "noreply",
+    "no-reply", "donotreply", "marketing", "billing", "accounts", "webmaster",
+    "postmaster", "abuse", "privacy", "legal", "enquiries", "enquiry", "mail",
+}
+
+PLACEHOLDER_LOCAL = {
+    "username", "user", "yourname", "name", "john.doe", "janedoe", "dummy",
+    "sample", "test", "testing", "example", "demo", "placeholder", "email",
+    "fake", "temp", "admin", "root",
+}
+
+PLACEHOLDER_DOMAINS = {
+    "example.com", "example.org", "example.net", "website.com", "domain.com",
+    "mysite.com", "company.com", "test.com", "localhost", "placeholder.com",
+}
+
+DISPOSABLE_DOMAINS = {
+    "mailinator.com", "guerrillamail.com", "tempmail.com", "10minutemail.com",
+    "yopmail.com", "trashmail.com", "getnada.com", "sharklasers.com",
+}
+
+
+def sanitize_string(value: str | None, max_len: int = 300) -> str:
+    if not value:
+        return ""
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value)).strip()
+    return cleaned[:max_len]
+
+
+def extract_domain(url_or_host: str) -> str:
+    if not url_or_host:
+        return ""
+    text = url_or_host.strip().lower()
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        host = urlparse(text).hostname or ""
+    except Exception:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def is_excluded_domain(domain: str) -> bool:
+    if not domain:
+        return False
+    d = domain.lower().strip().removeprefix("www.")
+    for ex in EXCLUDE_DOMAINS:
+        if d == ex or d.endswith("." + ex):
+            return True
+    return False
+
+
+def is_junk_company_name(name: str) -> bool:
+    if not name or len(name.strip()) < 2:
+        return True
+    n = name.strip().lower()
+    junk = {
+        "unknown", "n/a", "na", "null", "none", "company", "business",
+        "website", "home", "index", "untitled", "test", "sample",
+    }
+    if n in junk:
+        return True
+    if any(m in n for m in MEGA_ENTERPRISE_NAMES) and len(n.split()) <= 3:
+        # soft filter — mega names alone
+        if n in MEGA_ENTERPRISE_NAMES:
+            return True
+    return False
+
+
+def validate_email_str(email: str) -> bool:
+    try:
+        validate_email(email, check_deliverability=False)
+        return True
+    except EmailNotValidError:
+        return False
+
+
+def is_role_or_department_inbox(local: str, domain: str = "") -> bool:
+    lp = (local or "").lower().strip()
+    if lp in ROLE_LOCAL_PARTS:
+        return True
+    if lp.startswith("noreply") or lp.startswith("no-reply"):
+        return True
+    return False
+
+
+def is_fake_or_generic_contact_name(contact: str, company: str = "") -> bool:
+    if not contact or len(contact.strip()) < 2:
+        return True
+    name = contact.strip()
+    lower = name.lower()
+    generics = {
+        "owner", "executive", "ceo", "founder", "manager", "director",
+        "contact", "admin", "team", "support", "sales", "info", "there",
+        "decision maker", "business owner", "proprietor",
+    }
+    if lower in generics:
+        return True
+    if company and lower == company.strip().lower():
+        return True
+    if re.search(r"\d", name):
+        return True
+    # Require at least a plausible person-like token
+    if " " not in name and lower.endswith((" owner", " executive")):
+        return True
+    if any(g in lower for g in (" owner", " executive", " founder")) and " " not in name.strip():
+        return True
+    # Reject "Company Owner" patterns
+    if re.search(r"\b(owner|executive|ceo|founder|manager)\b", lower) and company:
+        comp = company.lower()
+        if comp and comp in lower:
+            return True
+    return False
+
+
+def validate_linkedin_profile_url(url: str) -> bool:
+    if not url:
+        return False
+    return bool(re.search(r"linkedin\.com/in/[\w%-]+", url, re.I))
+
+
+def validate_genuine_phone(phone: str | None) -> bool:
+    if not phone:
+        return False
+    digits = "".join(c for c in phone if c.isdigit())
+    return 7 <= len(digits) <= 15
+
+
+def validate_genuine_email(email: str) -> bool:
+    if not email or not validate_email_str(email):
+        return False
+    email = email.lower().strip()
+    local, _, domain = email.partition("@")
+    if not local or not domain:
+        return False
+    if local in PLACEHOLDER_LOCAL or domain in PLACEHOLDER_DOMAINS:
+        return False
+    if domain in DISPOSABLE_DOMAINS:
+        return False
+    if is_role_or_department_inbox(local, domain):
+        return False
+    if is_excluded_domain(domain):
+        return False
+    return True
+
+
+def is_strict_genuine_lead(row: dict) -> bool:
+    company = (row.get("company_name") or "").strip()
+    email = (row.get("email") or "").strip()
+    contact = (row.get("contact_name") or "").strip()
+    linkedin = (row.get("linkedin") or "").strip()
+    source_url = row.get("source_url") or ""
+    website = row.get("website") or ""
+
+    if not company or is_junk_company_name(company):
+        return False
+    if not email or not validate_genuine_email(email):
+        return False
+    if not contact or is_fake_or_generic_contact_name(contact, company):
+        return False
+
+    effective_li = linkedin or (source_url if "linkedin.com/in/" in source_url else "")
+    if effective_li and "linkedin.com/in/" in effective_li and not validate_linkedin_profile_url(effective_li):
+        if "linkedin.com/in/" in source_url:
+            return False
+
+    has_phone = validate_genuine_phone(row.get("phone"))
+    has_website = bool(website.startswith("http") and not is_excluded_domain(extract_domain(website)))
+    has_li = validate_linkedin_profile_url(effective_li)
+    if not (has_phone or has_website or has_li):
+        return False
+
+    local = email.split("@")[0].lower()
+    local_clean = re.sub(r"[^a-z0-9]", "", local)
+    comp_clean = re.sub(r"[^a-z0-9]", "", company.lower())
+    if len(comp_clean) >= 3 and local_clean == comp_clean:
+        return False
+
+    src_domain = extract_domain(source_url)
+    web_domain = extract_domain(website)
+    is_li_source = "linkedin.com/in/" in source_url or src_domain == "linkedin.com"
+    is_dir = any(x in source_url for x in ("justdial.com", "sulekha.com", "indiamart.com"))
+    if not is_li_source and not is_dir and is_excluded_domain(src_domain):
+        return False
+    if web_domain and web_domain != "linkedin.com" and not is_dir and is_excluded_domain(web_domain):
+        return False
+    return True
+
+
+def is_valid_india_directory_lead(row: dict) -> bool:
+    company = (row.get("company_name") or "").strip()
+    phone = (row.get("phone") or "").strip()
+    email = (row.get("email") or "").strip()
+    if not company or is_junk_company_name(company):
+        return False
+    has_phone = validate_genuine_phone(phone)
+    has_email = bool(email and validate_genuine_email(email))
+    if not has_phone and not has_email:
+        return False
+    if has_email:
+        local, _, domain = email.lower().partition("@")
+        if is_role_or_department_inbox(local, domain):
+            return False
+    return True

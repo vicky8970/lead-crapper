@@ -553,10 +553,25 @@
 </div>
 
 <script>
-    // Live Cloudflare Workers API backend connector (seamless for both *.pages.dev and direct *.workers.dev)
-    const API_BASE = (window.location.origin && window.location.origin.includes('pages.dev'))
-        ? 'https://lead-scraper-ai.vicky04804.workers.dev'
-        : '';
+    // Python FastAPI backend (Render) — same-origin when SPA is served by FastAPI.
+    // Override with window.LEAD_SCRAPER_API or local default during split hosting.
+    const API_BASE = (() => {
+        if (typeof window.LEAD_SCRAPER_API === 'string' && window.LEAD_SCRAPER_API) {
+            return window.LEAD_SCRAPER_API.replace(/\/$/, '');
+        }
+        const host = window.location.hostname;
+        if (host === 'localhost' || host === '127.0.0.1') {
+            // If UI is opened from a static server on another port, point at uvicorn.
+            if (window.location.port && window.location.port !== '8000') {
+                return 'http://127.0.0.1:8000';
+            }
+            return '';
+        }
+        if (host.includes('pages.dev') || host.includes('workers.dev')) {
+            return (window.LEAD_SCRAPER_API || 'https://lead-crapper.onrender.com').replace(/\/$/, '');
+        }
+        return '';
+    })();
 
     let eventSource = null;
     let scrapedCount = 0;

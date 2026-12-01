@@ -1,10 +1,15 @@
-# Python (legacy)
+# Python
 venv/
+.venv/
+backend/.venv/
 __pycache__/
 *.pyc
+backend/data/*.db
+backend/data/*.db-*
 
 # Environment
 .env
+backend/.env
 
 # Output files
 output/*
