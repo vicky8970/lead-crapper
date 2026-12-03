@@ -53,9 +53,10 @@ async def email_test_send(body: TestSendIn, _: None = Depends(rate_limit), __: N
     if not target or not validate_email_str(target):
         return {"error": "Valid recipient email is required"}
     text = generate_outreach_email(body.contact_name, body.company_name)
-    subject = (settings.email_subject or "Quick question about {company_name}").replace(
-        "{company_name}", body.company_name or "your company"
-    )
+    first = (body.contact_name or "there").strip().split()[0] if (body.contact_name or "").strip() else "there"
+    subject = (
+        settings.email_subject or "{first_name}, quick idea for {company_name}"
+    ).replace("{company_name}", body.company_name or "your company").replace("{first_name}", first)
     result = await send_via_resend(settings, to=target, subject=subject, text=text)
     return {
         "success": result.get("success"),

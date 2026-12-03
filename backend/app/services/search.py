@@ -20,15 +20,16 @@ class PromptIntent:
     synthesized_queries: list[str] = field(default_factory=list)
 
 
+# Abroad markets only — US / Israel / UK / UAE / CA / AU (no India default)
 GLOBAL_CITIES = [
     "New York, USA",
+    "Austin, USA",
+    "Tel Aviv, Israel",
     "London, UK",
+    "Dubai, UAE",
     "Toronto, Canada",
     "Sydney, Australia",
-    "Dubai, UAE",
     "Berlin, Germany",
-    "Singapore",
-    "Austin, USA",
 ]
 
 STOP_WORDS = {
@@ -102,20 +103,21 @@ def interpret_lead_prompt(prompt: str, geo_priority: str = "global") -> PromptIn
     else:
         base_locs = [loc] if loc else ["Mumbai, India", "Delhi, India", "Bengaluru, India"]
 
-    # High-intent queries: businesses actively needing developers / websites
+    # Abroad owner/founder queries — reach decision makers, not support desks
     for place in base_locs:
         queries.extend(
             [
-                f'{niche} {place} "need a website" OR "looking for a web developer"',
-                f'{niche} {place} "hire a developer" OR "website redesign" owner OR founder',
+                f'{niche} {place} ("Owner" OR "Founder" OR "CEO") email -site:.gov -site:.org',
+                f'{niche} {place} "Founder & CEO" OR "Business Owner" contact@ OR "@" -india',
+                f'{niche} {place} "need a website" OR "looking for a web developer" owner',
+                f'{niche} {place} "hire a developer" OR "website redesign" founder',
                 f'{niche} {place} "outdated website" OR "our website is old" contact email',
-                f'{niche} {place} "build a website" OR "need website built" -gov -org -edu',
-                f'small business {place} "need developer for website" OR "website developer needed"',
-                f'{niche} {place} "founder" OR "owner" "@" email -site:.gov -site:.org',
+                f'site:linkedin.com/in ("Owner" OR "Founder" OR "CEO") {niche} {place}',
+                f'{niche} {place} "team" OR "about" "founder" email -rfq -support -info',
             ]
         )
         if no_website:
-            queries.append(f'{niche} {place} "no website" OR "coming soon" phone email')
+            queries.append(f'{niche} {place} "no website" OR "coming soon" owner phone email')
 
     return PromptIntent(
         raw_prompt=raw,

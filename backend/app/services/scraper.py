@@ -185,8 +185,34 @@ async def _resolve_real_email(
             lead["linkedin"] = li
         page_html = html or page_html
 
-    # 3) Hunter — personal emails only
     domain = lead.get("domain") or web_domain
+
+    # 3) Apollo enrich — decision-maker work email (best for abroad owners)
+    if (
+        not email
+        and settings.apollo_api_key
+        and (lead.get("contact_name") or lead.get("apollo_id"))
+        and (domain or lead.get("company_name"))
+    ):
+        from app.services.discovery.apollo import apollo_enrich_person
+
+        found = await apollo_enrich_person(
+            settings,
+            person_id=str(lead.get("apollo_id") or ""),
+            name=lead.get("contact_name") or "",
+            domain=domain,
+            organization_name=lead.get("company_name") or "",
+        )
+        cand = (found or {}).get("email") or ""
+        if cand and validate_genuine_email(cand):
+            email = cand
+            lead["email_confidence"] = max(float(lead.get("email_confidence") or 0), 0.85)
+            if found.get("title") and not lead.get("title"):
+                lead["title"] = found["title"]
+            if found.get("linkedin") and not lead.get("linkedin"):
+                lead["linkedin"] = normalize_linkedin_url(found["linkedin"])
+
+    # 4) Hunter — personal emails only
     if (
         not email
         and domain
@@ -325,13 +351,14 @@ async def scrape_pipeline(
 
     yield _sse(
         "log",
-        f"Starting high-intent scrape (need-developer). Target={target_count}. Prompt={intent.raw_prompt}",
+        f"Starting abroad decision-maker scrape. Target={target_count}. Prompt={intent.raw_prompt}",
     )
     yield _sse(
         "log",
-        "Rules: person/owner emails only; skip .gov/.org/support/rfq/queries; prefer businesses needing a website/developer.",
+        "ICP: USA/Israel/UK/UAE/CA/AU owners & founders only — person emails, no .gov/.org/support inboxes.",
     )
 
+    from app.services.discovery.apollo import discover_leads_with_apollo, get_last_apollo_error
     from app.services.discovery.gemini import get_last_gemini_error
     from app.services.discovery.openai_discover import (
         discover_leads_with_openai,
@@ -339,8 +366,54 @@ async def scrape_pipeline(
     )
     from app.services.discovery.serper import get_last_serper_error
 
-    # 1) Search + website crawl FIRST (best source of real emails)
-    yield _sse("log", "Channel 1/4: Search + website contact crawl (real emails)…")
+    # 0) Apollo — abroad owners/founders with verifiable emails (primary channel)
+    yield _sse("log", "Channel 0/5: Apollo decision-makers (abroad owners/founders)…")
+    apollo_leads = await discover_leads_with_apollo(prompt, settings, limit=min(target_count, 20))
+    apollo_err = get_last_apollo_error()
+    if apollo_err:
+        yield _sse("log", f"Apollo note: {apollo_err}")
+    yield _sse("log", f"Apollo candidates: {len(apollo_leads)}")
+    for row in apollo_leads:
+        row["source_prompt"] = prompt
+        if row.get("title") and not row.get("industry"):
+            row["industry"] = row.get("title")
+        lead = await _enrich_and_gate(row, prompt=prompt, settings=settings)
+        if not lead or is_duplicate_lead(lead, dedup):
+            continue
+        # Boost Apollo owner/founder leads
+        lead["need_score"] = max(int(lead.get("need_score") or 0), 45)
+        lead["score"] = lead["need_score"]
+        if row.get("title"):
+            lead["industry"] = lead.get("industry") or row["title"]
+            raw = lead.get("raw_json")
+            try:
+                import json as _json
+
+                blob = _json.loads(raw) if isinstance(raw, str) and raw else (raw or {})
+                if isinstance(blob, dict):
+                    blob["title"] = row["title"]
+                    lead["raw_json"] = _json.dumps(blob)[:8000]
+            except Exception:
+                pass
+        try:
+            await insert_lead(db, lead)
+        except Exception as exc:
+            yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
+            continue
+        register_seen_lead(lead, dedup)
+        saved += 1
+        yield _sse(
+            "lead",
+            message=f"Apollo owner lead: {lead['company_name']} <{lead['email']}>",
+            data=lead,
+            valid_count=saved,
+        )
+        if saved >= target_count:
+            yield _sse("done", f"Reached target with {saved} decision-maker leads.", valid_count=saved)
+            return
+
+    # 1) Search + website crawl (supporting channel)
+    yield _sse("log", "Channel 1/5: Search + website contact crawl (real emails)…")
     targets = await discover_search_targets(intent, settings)
     serper_err = get_last_serper_error()
     if serper_err:
@@ -458,33 +531,36 @@ async def scrape_pipeline(
             yield _sse("done", f"Reached target with {saved} email-verified leads.", valid_count=saved)
             return
 
-    # 4) India directories — only if we can resolve a real email later via site/Hunter
-    yield _sse("log", "Channel 4/4: India directory seeds (email required via enrichment)…")
-    city = intent.location or "Mumbai"
-    india = await discover_india_directory_leads(intent.niche or prompt, city, settings, limit=20)
-    for row in india:
-        row["email"] = ""
-        row["linkedin"] = ""
-        lead = await _enrich_and_gate(row, prompt=prompt, settings=settings)
-        if not lead or is_duplicate_lead(lead, dedup):
-            continue
-        try:
-            await insert_lead(db, lead)
-        except Exception as exc:
-            yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
-            continue
-        register_seen_lead(lead, dedup)
-        saved += 1
-        yield _sse(
-            "lead",
-            message=f"Email lead: {lead['company_name']} <{lead['email']}>",
-            data=lead,
-            valid_count=saved,
-        )
-        if saved >= target_count:
-            break
+    # 4) India directories — only when geo_priority=india (abroad mode skips this)
+    if settings.geo_priority == "india":
+        yield _sse("log", "Channel 4/5: India directory seeds…")
+        city = intent.location or "Mumbai"
+        india = await discover_india_directory_leads(intent.niche or prompt, city, settings, limit=20)
+        for row in india:
+            row["email"] = ""
+            row["linkedin"] = ""
+            lead = await _enrich_and_gate(row, prompt=prompt, settings=settings)
+            if not lead or is_duplicate_lead(lead, dedup):
+                continue
+            try:
+                await insert_lead(db, lead)
+            except Exception as exc:
+                yield _sse("log", f"DB insert failed for {lead.get('company_name')}: {exc}")
+                continue
+            register_seen_lead(lead, dedup)
+            saved += 1
+            yield _sse(
+                "lead",
+                message=f"Email lead: {lead['company_name']} <{lead['email']}>",
+                data=lead,
+                valid_count=saved,
+            )
+            if saved >= target_count:
+                break
+    else:
+        yield _sse("log", "Channel 4/5: India directories skipped (abroad-only mode).")
 
-    yield _sse("done", f"Scrape finished. Saved {saved} email-verified leads.", valid_count=saved)
+    yield _sse("done", f"Scrape finished. Saved {saved} abroad decision-maker leads.", valid_count=saved)
 
 
 async def run_autonomous_scrape_job(

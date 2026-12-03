@@ -31,19 +31,42 @@ from app.services.utils import (
 )
 
 
-def generate_outreach_email(contact_name: str = "", company_name: str = "") -> str:
-    contact = (contact_name or "there").strip() or "there"
+def _first_name(contact_name: str) -> str:
+    parts = (contact_name or "").strip().split()
+    if not parts:
+        return "there"
+    # Skip generic titles mistaken as names
+    if parts[0].lower() in {"mr", "mrs", "ms", "dr", "owner", "ceo", "founder"}:
+        return parts[1] if len(parts) > 1 else "there"
+    return parts[0]
+
+
+def generate_outreach_email(
+    contact_name: str = "",
+    company_name: str = "",
+    *,
+    title: str = "",
+    industry: str = "",
+) -> str:
+    """Short founder-to-owner email — specific ask, low friction reply."""
+    first = _first_name(contact_name)
     company = (company_name or "your company").strip() or "your company"
+    role_bit = f" as {title.strip()}" if (title or "").strip() else ""
+    niche = (industry or "").strip()
+    niche_bit = f" in {niche}" if niche and len(niche) < 40 else ""
+
     return (
-        f"Hi {contact},\n\n"
-        f"I came across {company} and noticed an opportunity to improve your digital setup — "
-        f"whether that's a modern website, AI automation, CRM/ERP, or a custom software build.\n\n"
-        f"We help businesses ship practical web apps, AI agents, and automation that cut manual work "
-        f"and create clearer customer journeys.\n\n"
-        f"If useful, I can share a short tailored proposal for {company} — no obligation.\n\n"
-        f"Best regards,\n"
-        f"Zuxxis Team\n"
-        f"https://zuxxis.in\n"
+        f"Hi {first},\n\n"
+        f"I help business owners{role_bit} digitalize operations — websites, custom software, "
+        f"and AI automation that remove manual follow-ups and admin work.\n\n"
+        f"For companies like {company}{niche_bit}, we usually start with one of these:\n"
+        f"1) a cleaner customer-facing website / portal\n"
+        f"2) an internal tool / CRM workflow that saves staff hours\n"
+        f"3) an AI agent for leads, support, or reporting\n\n"
+        f"Worth a 10-minute chat this week? If yes, reply with a good time "
+        f"(or \"send details\") and I'll share 2–3 concrete ideas for {company}.\n\n"
+        f"Vicky\n"
+        f"Zuxxis — https://zuxxis.in\n"
     )
 
 
@@ -168,12 +191,18 @@ async def process_email_send_batch(
             )
             continue
 
-        subject = (settings.email_subject or "Quick Question for {company_name}").replace(
+        first = _first_name(lead.get("contact_name") or "")
+        subject = (
+            settings.email_subject
+            or "{first_name}, quick idea for {company_name}"
+        ).replace(
             "{company_name}", lead.get("company_name") or "your company"
-        )
+        ).replace("{first_name}", first)
         body = generate_outreach_email(
             lead.get("contact_name") or "",
             lead.get("company_name") or "",
+            title=str(lead.get("title") or ""),
+            industry=str(lead.get("industry") or ""),
         )
         msg_id = f"<lead.{lead.get('id')}.{int(time.time())}@{domain}>"
         result = await send_via_resend(
@@ -241,10 +270,17 @@ async def manually_send_to_lead(db: Database, lead_email: str, settings: Setting
     )
 
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
-    subject = (settings.email_subject or "Quick Question for {company_name}").replace(
-        "{company_name}", row.get("company_name") or "your company"
+    first = _first_name(row.get("contact_name") or "")
+    subject = (
+        settings.email_subject or "{first_name}, quick idea for {company_name}"
+    ).replace("{company_name}", row.get("company_name") or "your company").replace(
+        "{first_name}", first
     )
-    body = generate_outreach_email(row.get("contact_name") or "", row.get("company_name") or "")
+    body = generate_outreach_email(
+        row.get("contact_name") or "",
+        row.get("company_name") or "",
+        industry=str(row.get("industry") or ""),
+    )
     msg_id = f"<manual.{row.get('id')}.{int(time.time())}@{domain}>"
     result = await send_via_resend(settings, to=email, subject=subject, text=body, message_id=msg_id)
     if not result.get("success"):

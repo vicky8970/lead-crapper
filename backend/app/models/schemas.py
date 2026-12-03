@@ -40,7 +40,7 @@ class AppSettings(BaseModel):
     schedule_time: str = "09:00"
     cron_expression: str = "0 9 * * *"
     schedule_query: str = (
-        "small business owners needing a website developer or website redesign"
+        "US and Israel manufacturing healthcare retail owners needing website or software automation"
     )
     daily_target: int = 25
     auto_email_send: bool = True

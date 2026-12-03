@@ -52,11 +52,12 @@ class Settings(BaseSettings):
     serper_api_key: str = ""
     hunter_api_key: str = ""
     abstract_api_key: str = ""
+    apollo_api_key: str = ""
 
     resend_api_key: str = ""
     resend_from_email: str = "reply@zuxxis.in"
     notify_email: str = ""
-    email_subject: str = "Quick Question for {company_name}"
+    email_subject: str = "{first_name}, quick idea for {company_name}"
     email_send_delay: int = 300
     smtp_host: str = ""
     smtp_port: int = 587

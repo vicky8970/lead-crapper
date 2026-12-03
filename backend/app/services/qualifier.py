@@ -212,16 +212,31 @@ def qualify_lead(
             tags.append("web_development")
         reasons.append("india_directory_prospect")
 
-    # Geo priority soft boost: global first
+    # Abroad ICP boost (US / Israel / UK / UAE / CA / AU / EU)
     location = (lead.get("location") or lead.get("address") or "").strip()
+    abroad = re.search(
+        r"\b(usa|united states|israel|tel aviv|uk|united kingdom|london|uae|dubai|"
+        r"canada|toronto|australia|sydney|germany|berlin|singapore|europe)\b",
+        location,
+        re.I,
+    )
+    india = re.search(
+        r"\b(india|delhi|mumbai|gurgaon|bengaluru|bangalore|noida|pune)\b",
+        location,
+        re.I,
+    )
     if geo_priority == "global":
-        if not re.search(r"\b(india|in|delhi|mumbai|gurgaon|bengaluru|bangalore)\b", location, re.I):
+        if abroad:
+            score += 12
+            reasons.append("abroad_icp_boost")
+        elif india:
+            score -= 25
+            reasons.append("india_deprioritized_abroad_mode")
+        else:
             score += 5
             reasons.append("global_priority_boost")
-        else:
-            reasons.append("india_secondary")
     else:
-        if re.search(r"\b(india|delhi|mumbai|gurgaon|bengaluru|bangalore)\b", location, re.I):
+        if india:
             score += 5
 
     # Cap and normalize
