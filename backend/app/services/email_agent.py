@@ -48,25 +48,29 @@ def generate_outreach_email(
     title: str = "",
     industry: str = "",
 ) -> str:
-    """Short founder-to-owner email — specific ask, low friction reply."""
+    """Outreach email template for Zuxxis services."""
     first = _first_name(contact_name)
     company = (company_name or "your company").strip() or "your company"
-    role_bit = f" as {title.strip()}" if (title or "").strip() else ""
-    niche = (industry or "").strip()
-    niche_bit = f" in {niche}" if niche and len(niche) < 40 else ""
 
     return (
         f"Hi {first},\n\n"
-        f"I help business owners{role_bit} digitalize operations — websites, custom software, "
-        f"and AI automation that remove manual follow-ups and admin work.\n\n"
-        f"For companies like {company}{niche_bit}, we usually start with one of these:\n"
-        f"1) a cleaner customer-facing website / portal\n"
-        f"2) an internal tool / CRM workflow that saves staff hours\n"
-        f"3) an AI agent for leads, support, or reporting\n\n"
-        f"Worth a 10-minute chat this week? If yes, reply with a good time "
-        f"(or \"send details\") and I'll share 2–3 concrete ideas for {company}.\n\n"
+        f"I'm Vicky from Zuxxis. We help businesses automate their operations, reduce manual work, "
+        f"and build affordable technology solutions tailored to their specific needs.\n\n"
+        f"We can help your business with:\n\n"
+        f"Website Development: Professional, modern, and business-focused websites.\n"
+        f"Mobile App Development: Custom Android and iOS applications.\n"
+        f"Custom Software Development: Software designed around your unique business requirements.\n"
+        f"CRM & ERP Systems: Manage customers, sales, employees, inventory, and daily operations.\n"
+        f"Business Automation: Automate repetitive tasks, emails, follow-ups, and workflows.\n"
+        f"AI Solutions: AI agents, chatbots, customer support, and intelligent business tools.\n\n"
+        f"Whether you need a completely new solution or want to improve your existing systems, "
+        f"we can build it according to your requirements and budget, at an affordable development cost.\n\n"
+        f"Would you be open to a quick 10-minute conversation to explore how we could help {company}?\n\n"
+        f"Best regards,\n\n"
         f"Vicky\n"
-        f"Zuxxis — https://zuxxis.in\n"
+        f"Zuxxis\n"
+        f"+91 8287149587 , +91 70558 54557\n"
+        f"https://zuxxis.in\n"
     )
 
 
