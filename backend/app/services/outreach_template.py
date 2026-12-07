@@ -19,12 +19,9 @@ def _first_name(contact_name: str) -> str:
 
 
 def outreach_subject(settings: Settings | None = None, company_name: str = "") -> str:
-    raw = (settings.email_subject if settings else "") or OUTREACH_SUBJECT_DEFAULT
-    if "{company_name}" in raw:
-        return raw.replace("{company_name}", company_name or "your company")
-    if "{first_name}" in raw:
-        return raw.replace("{first_name}", "there")
-    return raw
+    """Single fixed subject for all outreach and resends (ignore legacy env templates)."""
+    _ = (settings, company_name)
+    return OUTREACH_SUBJECT_DEFAULT
 
 
 def generate_outreach_text(contact_name: str = "", company_name: str = "") -> str:
