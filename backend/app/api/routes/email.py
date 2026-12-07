@@ -4,13 +4,14 @@ from app.api.deps import rate_limit, require_api_key
 from app.config import get_settings
 from app.db import get_db
 from app.db.repository import add_suppression, load_settings, save_settings
-from app.models.schemas import DrainQueueIn, SendNowIn, TestSendIn
+from app.models.schemas import DrainQueueIn, ResendQueueIn, SendNowIn, TestSendIn
 from app.services.email_agent import (
     get_agent_status,
     list_campaigns,
     list_new_replies,
     manually_send_to_lead,
     process_email_send_batch,
+    queue_resend_batch,
 )
 from app.services.outreach_template import build_outreach_message
 from app.services.resend_client import send_via_resend
@@ -44,6 +45,18 @@ async def email_send_now(body: SendNowIn, _: None = Depends(rate_limit), __: Non
         return {"error": "Valid lead_email format is required"}
     db = await get_db()
     return await manually_send_to_lead(db, email)
+
+
+@router.post("/api/email/queue-resend")
+async def email_queue_resend(
+    body: ResendQueueIn,
+    _: None = Depends(rate_limit),
+    __: None = Depends(require_api_key),
+):
+    """Queue oldest previously-sent leads; worker resends 1 every 5 minutes."""
+    db = await get_db()
+    batch = max(1, min(body.batch_size, 90))
+    return await queue_resend_batch(db, batch_size=batch)
 
 
 @router.post("/api/email/test-send")

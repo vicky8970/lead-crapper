@@ -126,6 +126,8 @@ async def _migrate_leads_columns(db: Database) -> None:
         ("source_prompt", "TEXT DEFAULT ''"),
         ("raw_json", "TEXT DEFAULT ''"),
         ("email_sent_at", "DATETIME"),
+        ("resend_queued_at", "DATETIME"),
+        ("resend_sent_at", "DATETIME"),
     ]
     existing = {
         (r.get("name") or r.get("NAME") or "").lower()

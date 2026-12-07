@@ -9,10 +9,13 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.db.base import Database
 from app.db.repository import (
+    count_resend_stats,
     get_campaigns,
     get_new_replies,
     is_suppressed,
     load_settings,
+    queue_oldest_leads_for_resend,
+    resend_queued_leads,
     unsent_leads,
 )
 from app.services.outreach_template import (
@@ -43,6 +46,14 @@ def _first_name(contact_name: str) -> str:
     if parts[0].lower() in {"mr", "mrs", "ms", "dr", "owner", "ceo", "founder"}:
         return parts[1] if len(parts) > 1 else "there"
     return parts[0]
+
+
+async def _drop_resend_queue_slot(db: Database, lead: dict[str, Any], is_resend: bool) -> None:
+    if is_resend and lead.get("id") is not None:
+        await db.execute(
+            "UPDATE leads SET resend_queued_at = NULL WHERE id = ?",
+            [lead.get("id")],
+        )
 
 
 async def _record_campaign(
@@ -97,18 +108,21 @@ async def process_email_send_batch(
         """
     )
 
-    # One email per 5-minute tick by default (matches classic CF cron behavior).
-    # Drain-queue can pass a larger batch_size.
-    leads = await unsent_leads(
-        db,
-        limit=max(1, min(batch_size, 50)),
-        min_need_score=settings.min_need_score,
-    )
+    cap = max(1, min(batch_size, 50))
+    # Resend queue first (oldest prior sends); then new leads.
+    leads = await resend_queued_leads(db, limit=cap)
+    if len(leads) < cap:
+        leads = leads + await unsent_leads(
+            db,
+            limit=cap - len(leads),
+            min_need_score=settings.min_need_score,
+        )
     sent = 0
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
     delay = max(60, min(int(app_settings.email_delay_seconds or 300), 900))
 
     for lead in leads:
+        is_resend = bool((lead.get("resend_queued_at") or "").strip())
         email = sanitize_email(lead.get("email") or "")
         if not email or not validate_email_str(email):
             continue
@@ -128,6 +142,7 @@ async def process_email_send_batch(
                 status="skipped",
                 error="blocked_tld_or_role_or_non_person_email",
             )
+            await _drop_resend_queue_slot(db, lead, is_resend)
             continue
         if await is_suppressed(db, email):
             await _record_campaign(
@@ -138,6 +153,7 @@ async def process_email_send_batch(
                 subject="suppressed",
                 status="suppressed",
             )
+            await _drop_resend_queue_slot(db, lead, is_resend)
             continue
 
         conf = float(lead.get("email_confidence") or 0)
@@ -152,6 +168,7 @@ async def process_email_send_batch(
                 status="invalid_mailbox",
                 error="verification_status=invalid",
             )
+            await _drop_resend_queue_slot(db, lead, is_resend)
             continue
 
         if conf < settings.min_email_confidence and status_v not in {"valid", "risky"}:
@@ -164,6 +181,7 @@ async def process_email_send_batch(
                 status="skipped",
                 error=f"email_confidence={conf} status={status_v or 'unverified'}",
             )
+            await _drop_resend_queue_slot(db, lead, is_resend)
             continue
 
         outreach = build_outreach_message(
@@ -172,7 +190,8 @@ async def process_email_send_batch(
             settings,
         )
         subject = outreach["subject"]
-        msg_id = f"<lead.{lead.get('id')}.{int(time.time())}@{domain}>"
+        prefix = "resend" if is_resend else "lead"
+        msg_id = f"<{prefix}.{lead.get('id')}.{int(time.time())}@{domain}>"
         result = await send_via_resend(
             settings,
             to=email,
@@ -181,18 +200,30 @@ async def process_email_send_batch(
             message_id=msg_id,
         )
         if result.get("success"):
+            camp_status = "resent" if is_resend else "sent"
             await _record_campaign(
                 db,
                 lead=lead,
                 email=email,
                 message_id=result.get("id") or msg_id,
                 subject=subject,
-                status="sent",
+                status=camp_status,
             )
-            await db.execute(
-                "UPDATE leads SET email_sent_at = ? WHERE id = ?",
-                [datetime.now(timezone.utc).isoformat(), lead.get("id")],
-            )
+            now_iso = datetime.now(timezone.utc).isoformat()
+            if is_resend:
+                await db.execute(
+                    """
+                    UPDATE leads
+                    SET resend_sent_at = ?, resend_queued_at = NULL
+                    WHERE id = ?
+                    """,
+                    [now_iso, lead.get("id")],
+                )
+            else:
+                await db.execute(
+                    "UPDATE leads SET email_sent_at = ? WHERE id = ?",
+                    [now_iso, lead.get("id")],
+                )
             sent += 1
             # Cron uses batch_size=1 (5 min between ticks). Manual drain spaces sends briefly.
             if sent < len(leads) and batch_size > 1:
@@ -213,7 +244,26 @@ async def process_email_send_batch(
             status="failed",
             error=err,
         )
+        await _drop_resend_queue_slot(db, lead, is_resend)
     return sent
+
+
+async def queue_resend_batch(
+    db: Database,
+    batch_size: int = 90,
+) -> dict[str, Any]:
+    queued = await queue_oldest_leads_for_resend(db, limit=batch_size)
+    stats = await count_resend_stats(db)
+    return {
+        "status": "ok",
+        "queued_now": queued,
+        "message": (
+            f"Queued {queued} lead(s) for resend. The email agent sends 1 every 5 minutes."
+            if queued
+            else "No eligible leads to queue (already queued, resent, or never sent)."
+        ),
+        **stats,
+    }
 
 
 async def manually_send_to_lead(db: Database, lead_email: str, settings: Settings | None = None) -> dict[str, Any]:
@@ -309,6 +359,7 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
     queue_n = int((pending or {}).get("c", 0) or 0)
     sent_n = int((sent or {}).get("c", 0) or 0)
     reply_n = int((replies or {}).get("c", 0) or 0)
+    resend_stats = await count_resend_stats(db)
 
     message = (
         f"Auto email ready. Queue={queue_n}. Sends 1 email every "
@@ -325,6 +376,9 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
         "auto_email_send": app_settings.auto_email_send,
         "paused": not app_settings.auto_email_send,
         "queue_pending": queue_n,
+        "resend_queued": resend_stats["resend_queued"],
+        "resend_sent_total": resend_stats["resend_sent_total"],
+        "resend_eligible": resend_stats["resend_eligible"],
         # Aliases expected by the SPA
         "queue_size": queue_n,
         "sent_total": sent_n,

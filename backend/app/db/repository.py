@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 from app.db.base import Database
@@ -333,6 +334,112 @@ async def add_suppression(db: Database, email: str, reason: str = "unsubscribe")
     await db.execute(
         "INSERT OR IGNORE INTO suppression_list (email, reason) VALUES (?, ?)",
         [email.lower().strip(), reason],
+    )
+
+
+RESEND_QUEUE_BATCH_DEFAULT = 90
+
+
+async def count_resend_stats(db: Database) -> dict[str, int]:
+    queued = await db.fetch_one(
+        """
+        SELECT COUNT(*) AS c FROM leads
+        WHERE resend_queued_at IS NOT NULL AND resend_queued_at != ''
+          AND (resend_sent_at IS NULL OR resend_sent_at = '')
+          AND email IS NOT NULL AND email != ''
+        """
+    )
+    sent = await db.fetch_one(
+        """
+        SELECT COUNT(*) AS c FROM leads
+        WHERE resend_sent_at IS NOT NULL AND resend_sent_at != ''
+        """
+    )
+    eligible = await db.fetch_one(
+        """
+        SELECT COUNT(*) AS c FROM leads l
+        WHERE l.email IS NOT NULL AND l.email != ''
+          AND (l.resend_sent_at IS NULL OR l.resend_sent_at = '')
+          AND (l.resend_queued_at IS NULL OR l.resend_queued_at = '')
+          AND (
+            (l.email_sent_at IS NOT NULL AND l.email_sent_at != '')
+            OR lower(l.email) IN (
+              SELECT lower(lead_email) FROM email_campaigns WHERE status = 'sent'
+            )
+          )
+        """
+    )
+    return {
+        "resend_queued": int((queued or {}).get("c", 0) or 0),
+        "resend_sent_total": int((sent or {}).get("c", 0) or 0),
+        "resend_eligible": int((eligible or {}).get("c", 0) or 0),
+    }
+
+
+async def queue_oldest_leads_for_resend(db: Database, limit: int = RESEND_QUEUE_BATCH_DEFAULT) -> int:
+    """Mark oldest previously-sent leads for automatic resend (5-min worker)."""
+    limit = max(1, min(int(limit), 90))
+    rows = await db.fetch_all(
+        """
+        SELECT l.id FROM leads l
+        INNER JOIN (
+            SELECT lower(lead_email) AS em, MIN(sent_at) AS first_sent
+            FROM email_campaigns
+            WHERE status = 'sent'
+            GROUP BY lower(lead_email)
+        ) c ON lower(l.email) = c.em
+        WHERE (l.resend_sent_at IS NULL OR l.resend_sent_at = '')
+          AND (l.resend_queued_at IS NULL OR l.resend_queued_at = '')
+          AND l.email IS NOT NULL AND l.email != ''
+        ORDER BY c.first_sent ASC
+        LIMIT ?
+        """,
+        [limit],
+    )
+    if not rows:
+        # Leads sent manually with email_sent_at but no campaign row
+        rows = await db.fetch_all(
+            """
+            SELECT id FROM leads
+            WHERE email IS NOT NULL AND email != ''
+              AND email_sent_at IS NOT NULL AND email_sent_at != ''
+              AND (resend_sent_at IS NULL OR resend_sent_at = '')
+              AND (resend_queued_at IS NULL OR resend_queued_at = '')
+            ORDER BY email_sent_at ASC
+            LIMIT ?
+            """,
+            [limit],
+        )
+    if not rows:
+        return 0
+    now = datetime.now(timezone.utc).isoformat()
+    ids = [int(r["id"]) for r in rows if r.get("id") is not None]
+    for lead_id in ids:
+        await db.execute(
+            "UPDATE leads SET resend_queued_at = ? WHERE id = ?",
+            [now, lead_id],
+        )
+    return len(ids)
+
+
+async def resend_queued_leads(db: Database, limit: int = 1) -> list[dict[str, Any]]:
+    """Leads waiting in resend queue (oldest first send date)."""
+    return await db.fetch_all(
+        """
+        SELECT l.* FROM leads l
+        LEFT JOIN (
+            SELECT lower(lead_email) AS em, MIN(sent_at) AS first_sent
+            FROM email_campaigns
+            WHERE status = 'sent'
+            GROUP BY lower(lead_email)
+        ) c ON lower(l.email) = c.em
+        WHERE l.resend_queued_at IS NOT NULL AND l.resend_queued_at != ''
+          AND (l.resend_sent_at IS NULL OR l.resend_sent_at = '')
+          AND l.email IS NOT NULL AND l.email != ''
+        ORDER BY COALESCE(c.first_sent, l.email_sent_at, l.resend_queued_at) ASC
+        LIMIT ?
+        """,
+        [max(1, min(limit, 50))],
     )
 
 

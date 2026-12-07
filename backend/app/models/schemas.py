@@ -81,6 +81,10 @@ class DrainQueueIn(BaseModel):
     batch_size: int = 20
 
 
+class ResendQueueIn(BaseModel):
+    batch_size: int = 90
+
+
 class SSEEvent(BaseModel):
     type: str
     message: str | None = None

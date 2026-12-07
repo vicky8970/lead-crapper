@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS leads (
     source_prompt TEXT DEFAULT '',
     raw_json TEXT DEFAULT '',
     email_sent_at DATETIME,
+    resend_queued_at DATETIME,
+    resend_sent_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
