@@ -20,19 +20,20 @@ async def _loop() -> None:
     # Stagger first run so DB init settles
     await asyncio.sleep(20)
     while not _stop.is_set():
+        interval = 300
         try:
             settings = get_settings()
             db = await get_db()
             app_settings = await load_settings(db)
+            interval = max(60, min(int(app_settings.email_delay_seconds or 300), 900))
             if app_settings.auto_email_send and settings.resend_api_key:
-                # 1 email every ~5 minutes keeps gap + avoids Render request timeouts
                 sent = await process_email_send_batch(db, batch_size=1, settings=settings)
                 if sent:
                     logger.info("email_scheduler sent=%s", sent)
         except Exception as exc:  # noqa: BLE001 — keep loop alive
             logger.warning("email_scheduler error: %s", exc)
         try:
-            await asyncio.wait_for(_stop.wait(), timeout=300)
+            await asyncio.wait_for(_stop.wait(), timeout=interval)
         except asyncio.TimeoutError:
             pass
 

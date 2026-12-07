@@ -171,7 +171,11 @@ async def process_email_send_batch(
             await _drop_resend_queue_slot(db, lead, is_resend)
             continue
 
-        if conf < settings.min_email_confidence and status_v not in {"valid", "risky"}:
+        # Follow-ups: already passed first send — do not re-block on stale confidence=0.
+        if not is_resend and conf < settings.min_email_confidence and status_v not in {
+            "valid",
+            "risky",
+        }:
             await _record_campaign(
                 db,
                 lead=lead,
@@ -181,7 +185,6 @@ async def process_email_send_batch(
                 status="skipped",
                 error=f"email_confidence={conf} status={status_v or 'unverified'}",
             )
-            await _drop_resend_queue_slot(db, lead, is_resend)
             continue
 
         outreach = build_outreach_message(
