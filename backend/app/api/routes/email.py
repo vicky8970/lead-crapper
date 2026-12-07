@@ -6,13 +6,13 @@ from app.db import get_db
 from app.db.repository import add_suppression, load_settings, save_settings
 from app.models.schemas import DrainQueueIn, SendNowIn, TestSendIn
 from app.services.email_agent import (
-    generate_outreach_email,
     get_agent_status,
     list_campaigns,
     list_new_replies,
     manually_send_to_lead,
     process_email_send_batch,
 )
+from app.services.outreach_template import build_outreach_message
 from app.services.resend_client import send_via_resend
 from app.services.utils import sanitize_string, validate_email_str
 
@@ -52,12 +52,14 @@ async def email_test_send(body: TestSendIn, _: None = Depends(rate_limit), __: N
     target = sanitize_string(body.to or settings.notify_email, 150)
     if not target or not validate_email_str(target):
         return {"error": "Valid recipient email is required"}
-    text = generate_outreach_email(body.contact_name, body.company_name)
-    first = (body.contact_name or "there").strip().split()[0] if (body.contact_name or "").strip() else "there"
-    subject = (
-        settings.email_subject or "{first_name}, quick idea for {company_name}"
-    ).replace("{company_name}", body.company_name or "your company").replace("{first_name}", first)
-    result = await send_via_resend(settings, to=target, subject=subject, text=text)
+    outreach = build_outreach_message(body.contact_name or "", body.company_name or "", settings)
+    subject = outreach["subject"]
+    result = await send_via_resend(
+        settings,
+        to=target,
+        subject=subject,
+        text=outreach["text"],
+    )
     return {
         "success": result.get("success"),
         "recipient": target,

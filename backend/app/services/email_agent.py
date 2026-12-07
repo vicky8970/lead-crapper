@@ -15,6 +15,10 @@ from app.db.repository import (
     load_settings,
     unsent_leads,
 )
+from app.services.outreach_template import (
+    build_outreach_message,
+    generate_outreach_email,
+)
 from app.services.resend_client import (
     format_resend_error,
     get_resend_health,
@@ -39,39 +43,6 @@ def _first_name(contact_name: str) -> str:
     if parts[0].lower() in {"mr", "mrs", "ms", "dr", "owner", "ceo", "founder"}:
         return parts[1] if len(parts) > 1 else "there"
     return parts[0]
-
-
-def generate_outreach_email(
-    contact_name: str = "",
-    company_name: str = "",
-    *,
-    title: str = "",
-    industry: str = "",
-) -> str:
-    """Outreach email template for Zuxxis services."""
-    first = _first_name(contact_name)
-    company = (company_name or "your company").strip() or "your company"
-
-    return (
-        f"Hi {first},\n\n"
-        f"I'm Vicky from Zuxxis. We help businesses automate their operations, reduce manual work, "
-        f"and build affordable technology solutions tailored to their specific needs.\n\n"
-        f"We can help your business with:\n\n"
-        f"Website Development: Professional, modern, and business-focused websites.\n"
-        f"Mobile App Development: Custom Android and iOS applications.\n"
-        f"Custom Software Development: Software designed around your unique business requirements.\n"
-        f"CRM & ERP Systems: Manage customers, sales, employees, inventory, and daily operations.\n"
-        f"Business Automation: Automate repetitive tasks, emails, follow-ups, and workflows.\n"
-        f"AI Solutions: AI agents, chatbots, customer support, and intelligent business tools.\n\n"
-        f"Whether you need a completely new solution or want to improve your existing systems, "
-        f"we can build it according to your requirements and budget, at an affordable development cost.\n\n"
-        f"Would you be open to a quick 10-minute conversation to explore how we could help {company}?\n\n"
-        f"Best regards,\n\n"
-        f"Vicky\n"
-        f"Zuxxis\n"
-        f"+91 8287149587 , +91 70558 54557\n"
-        f"https://zuxxis.in\n"
-    )
 
 
 async def _record_campaign(
@@ -195,25 +166,18 @@ async def process_email_send_batch(
             )
             continue
 
-        first = _first_name(lead.get("contact_name") or "")
-        subject = (
-            settings.email_subject
-            or "{first_name}, quick idea for {company_name}"
-        ).replace(
-            "{company_name}", lead.get("company_name") or "your company"
-        ).replace("{first_name}", first)
-        body = generate_outreach_email(
+        outreach = build_outreach_message(
             lead.get("contact_name") or "",
             lead.get("company_name") or "",
-            title=str(lead.get("title") or ""),
-            industry=str(lead.get("industry") or ""),
+            settings,
         )
+        subject = outreach["subject"]
         msg_id = f"<lead.{lead.get('id')}.{int(time.time())}@{domain}>"
         result = await send_via_resend(
             settings,
             to=email,
             subject=subject,
-            text=body,
+            text=outreach["text"],
             message_id=msg_id,
         )
         if result.get("success"):
@@ -274,19 +238,20 @@ async def manually_send_to_lead(db: Database, lead_email: str, settings: Setting
     )
 
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
-    first = _first_name(row.get("contact_name") or "")
-    subject = (
-        settings.email_subject or "{first_name}, quick idea for {company_name}"
-    ).replace("{company_name}", row.get("company_name") or "your company").replace(
-        "{first_name}", first
-    )
-    body = generate_outreach_email(
+    outreach = build_outreach_message(
         row.get("contact_name") or "",
         row.get("company_name") or "",
-        industry=str(row.get("industry") or ""),
+        settings,
     )
+    subject = outreach["subject"]
     msg_id = f"<manual.{row.get('id')}.{int(time.time())}@{domain}>"
-    result = await send_via_resend(settings, to=email, subject=subject, text=body, message_id=msg_id)
+    result = await send_via_resend(
+        settings,
+        to=email,
+        subject=subject,
+        text=outreach["text"],
+        message_id=msg_id,
+    )
     if not result.get("success"):
         return {
             "success": False,

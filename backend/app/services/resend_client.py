@@ -88,6 +88,7 @@ async def send_via_resend(
     html: str | None = None,
     message_id: str | None = None,
     reply_to: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     key = (settings.resend_api_key or "").strip()
     if not key:
@@ -102,6 +103,8 @@ async def send_via_resend(
     }
     if html:
         payload["html"] = html
+    if attachments:
+        payload["attachments"] = attachments
     rt = reply_to or settings.notify_email
     if rt:
         payload["reply_to"] = rt

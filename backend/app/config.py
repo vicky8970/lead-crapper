@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     resend_from_email: str = "reply@zuxxis.in"
     notify_email: str = ""
-    email_subject: str = "{first_name}, quick idea for {company_name}"
+    email_subject: str = "Need Help With Any Upcoming Development Projects?"
     email_send_delay: int = 300
     smtp_host: str = ""
     smtp_port: int = 587
