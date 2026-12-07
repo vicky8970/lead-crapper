@@ -361,9 +361,10 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
     reply_n = int((replies or {}).get("c", 0) or 0)
     resend_stats = await count_resend_stats(db)
 
+    rq = resend_stats["resend_queued"]
     message = (
-        f"Auto email ready. Queue={queue_n}. Sends 1 email every "
-        f"{app_settings.email_delay_seconds}s when enabled."
+        f"Auto email ready. New queue={queue_n}, resend queue={rq}. "
+        f"Sends 1 email every {app_settings.email_delay_seconds}s (resends first)."
     )
     if not health.get("ok"):
         message = (

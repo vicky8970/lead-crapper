@@ -29,6 +29,7 @@ async def rate_limit(request: Request) -> None:
         "/api/clear",
         "/api/auto-scrape/trigger-now",
         "/api/email/drain-queue",
+        "/api/email/queue-resend",
     } else 120
 
     bucket = _rate_buckets[ip]
@@ -53,9 +54,25 @@ async def optional_api_key(x_api_key: str | None = Header(default=None, alias="X
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 
-async def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
+def _same_origin_dashboard(request: Request) -> bool:
+    """Allow mutating calls from the SPA served by this FastAPI app (no key in browser)."""
+    host = (request.url.hostname or "").lower()
+    if not host:
+        return False
+    for raw in (request.headers.get("origin"), request.headers.get("referer")):
+        if raw and host in raw.lower():
+            return True
+    return False
+
+
+async def require_api_key(
+    request: Request,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> None:
     settings = get_settings()
     if settings.app_env == "development":
+        return
+    if _same_origin_dashboard(request):
         return
     if not x_api_key or x_api_key != settings.api_key:
         raise HTTPException(status_code=401, detail="Valid X-API-Key header required")

@@ -297,27 +297,26 @@
               </span>
               <span id="emailAgentBadge" style="font-size:11px;color:#3B6D11;background:#EAF3DE;padding:3px 10px;border-radius:20px;font-weight:500;">24/7 Active</span>
             </div>
-            <!-- Equal grid spacing from left to right for Sent, Replies, Queue -->
-            <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:8px;margin-bottom:14px;background:#FAFAF8;padding:10px 12px;border-radius:8px;border:0.5px solid #E5E5E0;text-align:center;">
-              <div style="border-right:0.5px solid #E5E5E0;">
-                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Sent</div>
-                <div id="emailSentCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+            <div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:6px;margin-bottom:14px;background:#FAFAF8;padding:10px 8px;border-radius:8px;border:0.5px solid #E5E5E0;text-align:center;">
+              <div style="border-right:0.5px solid #E5E5E0;padding:0 4px;">
+                <div style="font-size:10px;color:#6B6B66;font-weight:500;">Sent</div>
+                <div id="emailSentCount" style="font-size:16px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
               </div>
-              <div style="border-right:0.5px solid #E5E5E0;">
-                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Replies</div>
-                <div id="emailRepliesCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              <div style="border-right:0.5px solid #E5E5E0;padding:0 4px;">
+                <div style="font-size:10px;color:#6B6B66;font-weight:500;">Replies</div>
+                <div id="emailRepliesCount" style="font-size:16px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
               </div>
-              <div>
-                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Queue</div>
-                <div id="emailQueueCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              <div style="border-right:0.5px solid #E5E5E0;padding:0 4px;" title="New leads + resend queue waiting">
+                <div style="font-size:10px;color:#6B6B66;font-weight:500;">Queue</div>
+                <div id="emailQueueCount" style="font-size:16px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
               </div>
-              <div>
-                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Resend queue</div>
-                <div id="emailResendQueueCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              <div style="border-right:0.5px solid #E5E5E0;padding:0 4px;" title="Oldest-sent leads queued for follow-up (90/day)">
+                <div style="font-size:10px;color:#6B6B66;font-weight:500;">Resend Q</div>
+                <div id="emailResendQueueCount" style="font-size:16px;font-weight:600;color:#854F0B;margin-top:2px;">0</div>
               </div>
-              <div>
-                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Resent total</div>
-                <div id="emailResentTotalCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              <div style="padding:0 4px;" title="Follow-ups completed (leads.resend_sent_at)">
+                <div style="font-size:10px;color:#6B6B66;font-weight:500;">Resent</div>
+                <div id="emailResentTotalCount" style="font-size:16px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
               </div>
             </div>
           </div>
@@ -1139,10 +1138,12 @@
             const data = await res.json();
             document.getElementById('emailSentCount').innerText = data.total_sent ?? data.sent_total ?? data.sent_count ?? 0;
             document.getElementById('emailRepliesCount').innerText = data.total_replies ?? data.replies_count ?? 0;
-            document.getElementById('emailQueueCount').innerText = data.queue_size ?? data.queue_pending ?? 0;
+            const newQ = Number(data.queue_size ?? data.queue_pending ?? 0) || 0;
+            const resendQ = Number(data.resend_queued ?? 0) || 0;
+            document.getElementById('emailQueueCount').innerText = newQ + resendQ;
             const rq = document.getElementById('emailResendQueueCount');
             const rt = document.getElementById('emailResentTotalCount');
-            if (rq) rq.innerText = data.resend_queued ?? 0;
+            if (rq) rq.innerText = resendQ;
             if (rt) rt.innerText = data.resend_sent_total ?? 0;
 
             const badge = document.getElementById('emailAgentBadge');
