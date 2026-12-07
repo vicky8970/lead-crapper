@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import Settings
+from app.services.outreach_template import OUTREACH_SUBJECT_DEFAULT
 
 _last_error: str = ""
 _last_ok: bool | None = None
@@ -79,6 +80,20 @@ async def probe_resend(settings: Settings) -> dict[str, Any]:
         return {"ok": False, "error": str(e)}
 
 
+def normalize_outreach_subject(subject: str) -> str:
+    """Never send legacy template subjects (e.g. `{first_name}, quick idea for …`)."""
+    s = (subject or "").strip()
+    lower = s.lower()
+    if (
+        not s
+        or "{" in s
+        or "quick idea for" in lower
+        or lower.startswith("there, quick")
+    ):
+        return OUTREACH_SUBJECT_DEFAULT
+    return s
+
+
 async def send_via_resend(
     settings: Settings,
     *,
@@ -95,10 +110,11 @@ async def send_via_resend(
         _set_health(False, "RESEND_API_KEY missing")
         return {"success": False, "error": "RESEND_API_KEY missing", "status_code": 0}
 
+    safe_subject = normalize_outreach_subject(subject)
     payload: dict[str, Any] = {
         "from": _from_address(settings),
         "to": [to],
-        "subject": subject,
+        "subject": safe_subject,
         "text": text,
     }
     if html:
