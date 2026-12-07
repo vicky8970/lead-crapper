@@ -34,6 +34,16 @@ with httpx.Client(timeout=120) as c:
         if k:
             mapping[k] = e.get("value") or ""
     mapping["EMAIL_SUBJECT"] = SUBJECT
+    mapping.setdefault("DB_BACKEND", "d1")
+    for key in (
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_D1_DATABASE_ID",
+        "CLOUDFLARE_D1_TOKEN",
+        "CLOUDFLARE_DATABASE_ID",
+    ):
+        if os.getenv(key) and not mapping.get(key):
+            mapping[key] = os.getenv(key) or ""
     payload = [{"key": k, "value": v} for k, v in sorted(mapping.items())]
     put = c.put(
         f"https://api.render.com/v1/services/{sid}/env-vars",
