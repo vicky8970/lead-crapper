@@ -2,7 +2,7 @@
 
 ## Automatic deploy on `git push` to `main`
 
-1. In [GitHub → repo → Settings → Secrets and variables](https://github.com/vicky8970/lead-crapper/settings/secrets/actions), add:
+1. In [GitHub → repo → Settings → Secrets and variables](https://github.com/rahul0044/lead-crapper/settings/secrets/actions), add:
    - **`RENDER_API_KEY`** — from [Render Account API Keys](https://dashboard.render.com/u/settings#api-keys)
    - **`RENDER_SERVICE_ID`** — e.g. `srv-dabsk0e7bikc73e5bgq0` (Render service → Settings)
 
