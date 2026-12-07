@@ -9,6 +9,8 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.db.base import Database
 from app.db.repository import (
+    RESEND_DAILY_CAP,
+    count_resend_sent_today,
     count_resend_stats,
     get_campaigns,
     get_new_replies,
@@ -121,8 +123,12 @@ async def process_email_send_batch(
     domain = (settings.resend_from_email or "reply@zuxxis.in").split("@")[-1]
     delay = max(60, min(int(app_settings.email_delay_seconds or 300), 900))
 
+    resend_today_cap_hit = await count_resend_sent_today(db) >= RESEND_DAILY_CAP
+
     for lead in leads:
         is_resend = bool((lead.get("resend_queued_at") or "").strip())
+        if is_resend and resend_today_cap_hit:
+            continue
         email = sanitize_email(lead.get("email") or "")
         if not email or not validate_email_str(email):
             continue
@@ -222,6 +228,7 @@ async def process_email_send_batch(
                     """,
                     [now_iso, lead.get("id")],
                 )
+                resend_today_cap_hit = await count_resend_sent_today(db) >= RESEND_DAILY_CAP
             else:
                 await db.execute(
                     "UPDATE leads SET email_sent_at = ? WHERE id = ?",
@@ -255,16 +262,27 @@ async def queue_resend_batch(
     db: Database,
     batch_size: int = 90,
 ) -> dict[str, Any]:
+    stats_before = await count_resend_stats(db)
     queued = await queue_oldest_leads_for_resend(db, limit=batch_size)
     stats = await count_resend_stats(db)
+    cap = stats["resend_daily_cap"]
+    if queued:
+        msg = (
+            f"Queued {queued} for resend (max {cap}/day UTC). "
+            f"Today: {stats['resend_sent_today']} sent, {stats['resend_queued']} waiting."
+        )
+    elif stats_before["resend_daily_remaining"] <= 0:
+        msg = (
+            f"Daily resend cap reached ({cap}/day). "
+            f"Today sent={stats['resend_sent_today']}, in queue={stats['resend_queued']}. "
+            "More sends resume tomorrow UTC."
+        )
+    else:
+        msg = "No eligible leads to queue (already queued, resent, or never sent)."
     return {
         "status": "ok",
         "queued_now": queued,
-        "message": (
-            f"Queued {queued} lead(s) for resend. The email agent sends 1 every 5 minutes."
-            if queued
-            else "No eligible leads to queue (already queued, resent, or never sent)."
-        ),
+        "message": msg,
         **stats,
     }
 
@@ -382,6 +400,9 @@ async def get_agent_status(db: Database, settings: Settings | None = None) -> di
         "queue_pending": queue_n,
         "resend_queued": resend_stats["resend_queued"],
         "resend_sent_total": resend_stats["resend_sent_total"],
+        "resend_sent_today": resend_stats["resend_sent_today"],
+        "resend_daily_cap": resend_stats["resend_daily_cap"],
+        "resend_daily_remaining": resend_stats["resend_daily_remaining"],
         "resend_eligible": resend_stats["resend_eligible"],
         # Aliases expected by the SPA
         "queue_size": queue_n,

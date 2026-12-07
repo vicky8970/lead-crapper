@@ -338,6 +338,24 @@ async def add_suppression(db: Database, email: str, reason: str = "unsubscribe")
 
 
 RESEND_QUEUE_BATCH_DEFAULT = 90
+RESEND_DAILY_CAP = 90
+
+
+def _utc_today_prefix() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+async def count_resend_sent_today(db: Database) -> int:
+    day = _utc_today_prefix()
+    row = await db.fetch_one(
+        """
+        SELECT COUNT(*) AS c FROM leads
+        WHERE resend_sent_at IS NOT NULL AND resend_sent_at != ''
+          AND substr(resend_sent_at, 1, 10) = ?
+        """,
+        [day],
+    )
+    return int((row or {}).get("c", 0) or 0)
 
 
 async def count_resend_stats(db: Database) -> dict[str, int]:
@@ -369,16 +387,34 @@ async def count_resend_stats(db: Database) -> dict[str, int]:
           )
         """
     )
+    sent_today = await count_resend_sent_today(db)
+    rq = int((queued or {}).get("c", 0) or 0)
+    remaining_today = max(0, RESEND_DAILY_CAP - sent_today - rq)
     return {
-        "resend_queued": int((queued or {}).get("c", 0) or 0),
+        "resend_queued": rq,
         "resend_sent_total": int((sent or {}).get("c", 0) or 0),
+        "resend_sent_today": sent_today,
+        "resend_daily_cap": RESEND_DAILY_CAP,
+        "resend_daily_remaining": remaining_today,
         "resend_eligible": int((eligible or {}).get("c", 0) or 0),
     }
 
 
 async def queue_oldest_leads_for_resend(db: Database, limit: int = RESEND_QUEUE_BATCH_DEFAULT) -> int:
     """Mark oldest previously-sent leads for automatic resend (5-min worker)."""
-    limit = max(1, min(int(limit), 90))
+    sent_today = await count_resend_sent_today(db)
+    queued_now = await db.fetch_one(
+        """
+        SELECT COUNT(*) AS c FROM leads
+        WHERE resend_queued_at IS NOT NULL AND resend_queued_at != ''
+          AND (resend_sent_at IS NULL OR resend_sent_at = '')
+        """
+    )
+    in_queue = int((queued_now or {}).get("c", 0) or 0)
+    room = max(0, RESEND_DAILY_CAP - sent_today - in_queue)
+    if room <= 0:
+        return 0
+    limit = max(1, min(int(limit), RESEND_DAILY_CAP, room))
     rows = await db.fetch_all(
         """
         SELECT l.id FROM leads l
