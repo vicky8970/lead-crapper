@@ -6,7 +6,7 @@ import httpx
 from dotenv import load_dotenv
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-load_dotenv("../.env", override=True)
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"), override=True)
 
 token = os.getenv("RENDER_API_KEY")
 headers = {
@@ -53,7 +53,9 @@ env_vars = {
     "RESEND_API_KEY": os.getenv("RESEND_API_KEY", ""),
     "RESEND_FROM_EMAIL": os.getenv("RESEND_FROM_EMAIL", "reply@zuxxis.in"),
     "NOTIFY_EMAIL": os.getenv("NOTIFY_EMAIL", ""),
-    "EMAIL_SUBJECT": os.getenv("EMAIL_SUBJECT", "Quick Question for {company_name}"),
+    "EMAIL_SUBJECT": os.getenv(
+        "EMAIL_SUBJECT", "Need Help With Any Upcoming Development Projects?"
+    ),
     "EMAIL_SEND_DELAY": "300",
     "MIN_NEED_SCORE": "20",
     "MIN_EMAIL_CONFIDENCE": "0.50",
