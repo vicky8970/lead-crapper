@@ -45,12 +45,12 @@ def generate_outreach_text(contact_name: str = "", company_name: str = "") -> st
         f"Do you have any current or upcoming development requirements? If yes, simply reply \"Yes\" "
         f"with your contact information, and we can discuss your requirements.\n\n"
         f"Looking forward to hearing from you!\n\n"
-        f"Best regards,\n\n"
+        f"Best regards,\n"
         f"Vicky\n"
-        f"Zuxxis"
-        f"https://zuxxis.in"
-        f"+91 8287149587"
-        f"+91 70558 54557"
+        f"Zuxxis\n"
+        f"https://zuxxis.in\n"
+        f"+91 8287149587\n"
+        f"+91 70558 54557\n"
     )
 
 
