@@ -21,6 +21,7 @@ from app.db.repository import (
     unsent_leads,
 )
 from app.services.outreach_template import (
+    OUTREACH_SUBJECT_DEFAULT,
     build_outreach_message,
     generate_outreach_email,
 )
@@ -198,7 +199,7 @@ async def process_email_send_batch(
             lead.get("company_name") or "",
             settings,
         )
-        subject = outreach["subject"]
+        subject = OUTREACH_SUBJECT_DEFAULT
         prefix = "resend" if is_resend else "lead"
         msg_id = f"<{prefix}.{lead.get('id')}.{int(time.time())}@{domain}>"
         result = await send_via_resend(
@@ -314,7 +315,7 @@ async def manually_send_to_lead(db: Database, lead_email: str, settings: Setting
         row.get("company_name") or "",
         settings,
     )
-    subject = outreach["subject"]
+    subject = OUTREACH_SUBJECT_DEFAULT
     msg_id = f"<manual.{row.get('id')}.{int(time.time())}@{domain}>"
     result = await send_via_resend(
         settings,

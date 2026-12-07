@@ -13,7 +13,7 @@ from app.services.email_agent import (
     process_email_send_batch,
     queue_resend_batch,
 )
-from app.services.outreach_template import build_outreach_message
+from app.services.outreach_template import OUTREACH_SUBJECT_DEFAULT, build_outreach_message
 from app.services.resend_client import send_via_resend
 from app.services.utils import sanitize_string, validate_email_str
 
@@ -66,7 +66,7 @@ async def email_test_send(body: TestSendIn, _: None = Depends(rate_limit), __: N
     if not target or not validate_email_str(target):
         return {"error": "Valid recipient email is required"}
     outreach = build_outreach_message(body.contact_name or "", body.company_name or "", settings)
-    subject = outreach["subject"]
+    subject = OUTREACH_SUBJECT_DEFAULT
     result = await send_via_resend(
         settings,
         to=target,

@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.services.outreach_template import OUTREACH_SUBJECT_DEFAULT
 from app.api.routes import api_router
 from app.config import get_settings
 from app.db import close_db, init_db
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
             "db_backend": settings.db_backend,
             "geo_priority": settings.geo_priority,
             "auto_email_send_default": settings.auto_email_send,
+            "outreach_subject": OUTREACH_SUBJECT_DEFAULT,
         }
 
     app.include_router(api_router)
