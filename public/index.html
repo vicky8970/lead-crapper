@@ -311,6 +311,14 @@
                 <div style="font-size:11px;color:#6B6B66;font-weight:500;">Queue</div>
                 <div id="emailQueueCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
               </div>
+              <div>
+                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Resend queue</div>
+                <div id="emailResendQueueCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              </div>
+              <div>
+                <div style="font-size:11px;color:#6B6B66;font-weight:500;">Resent total</div>
+                <div id="emailResentTotalCount" style="font-size:17px;font-weight:600;color:#0C0C0C;margin-top:2px;">0</div>
+              </div>
             </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
@@ -320,6 +328,9 @@
               </button>
               <button onclick="drainEmailQueueNow()" id="btnDrainQueue" title="Send batch of emails immediately" style="background:#EAF3DE;color:#27500A;border:0.5px solid #C0DD9D;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:4px;">
                 <i class="ti ti-bolt" style="font-size:14px;"></i>Send Batch Now
+              </button>
+              <button onclick="queueResendBatch()" id="btnQueueResend" title="Queue 90 oldest sent leads; auto resend every 5 min" style="background:#FEF3E2;color:#854F0B;border:0.5px solid #F5D9A8;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:4px;">
+                <i class="ti ti-refresh" style="font-size:14px;"></i>Queue 90 Resends
               </button>
             </div>
             <button onclick="toggleCampaignTable()" style="background:#E6F1FB;color:#185FA5;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:6px;">
@@ -1129,6 +1140,10 @@
             document.getElementById('emailSentCount').innerText = data.total_sent ?? data.sent_total ?? data.sent_count ?? 0;
             document.getElementById('emailRepliesCount').innerText = data.total_replies ?? data.replies_count ?? 0;
             document.getElementById('emailQueueCount').innerText = data.queue_size ?? data.queue_pending ?? 0;
+            const rq = document.getElementById('emailResendQueueCount');
+            const rt = document.getElementById('emailResentTotalCount');
+            if (rq) rq.innerText = data.resend_queued ?? 0;
+            if (rt) rt.innerText = data.resend_sent_total ?? 0;
 
             const badge = document.getElementById('emailAgentBadge');
             const toggleText = document.getElementById('toggleEmailText');
@@ -1146,6 +1161,36 @@
                 if (toggleText) toggleText.innerText = 'Pause Email Agent';
             }
         } catch (e) {}
+    }
+
+    async function queueResendBatch() {
+        const btn = document.getElementById('btnQueueResend');
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="ti ti-loader ti-spin"></i> Queuing...';
+        }
+        try {
+            const res = await fetch(API_BASE + '/api/email/queue-resend', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ batch_size: 90 })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                showToast(data.message || 'Resend queue updated.', 'success', 'Resend Queue');
+                refreshEmailStatus();
+            } else {
+                showToast(data.error || data.detail || 'Failed to queue resends.', 'error', 'Error');
+            }
+        } catch (e) {
+            showToast('Network error while queueing resends.', 'error', 'Network Error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
     }
 
     async function drainEmailQueueNow() {
