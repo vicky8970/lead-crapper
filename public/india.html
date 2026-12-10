@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LeadScraper AI — India Business Owners Agent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+    <style>
+        :root {
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #F4F4F0;
+            font-family: var(--font-sans);
+            color: #0C0C0C;
+        }
+        .sidebar-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            font-size: 13px;
+            color: #6B6B66;
+            text-decoration: none;
+        }
+        .sidebar-item:hover {
+            background: #F0F0EC;
+            color: #0C0C0C;
+        }
+        .sidebar-item.active {
+            background: #E6F1FB;
+            color: #185FA5;
+            font-weight: 500;
+        }
+        .sidebar-item.active i {
+            color: #185FA5 !important;
+        }
+        .toast-container {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-width: 380px;
+            width: 100%;
+        }
+        .toast {
+            background: #ffffff;
+            border: 0.5px solid #E5E5E0;
+            border-left: 4px solid #3B6D11;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+            border-radius: 10px;
+            padding: 12px 16px;
+            animation: slideInToast 0.3s ease forwards;
+        }
+        @keyframes slideInToast {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body>
+
+<div style="background:#ffffff;border-radius:14px;border:0.5px solid #E5E5E0;overflow:hidden;font-family:var(--font-sans);display:flex;max-width:1400px;margin:0 auto;box-shadow:0 8px 30px rgba(0,0,0,0.04);min-height:90vh;">
+
+  <!-- Sidebar -->
+  <div style="width:220px;background:#FAFAF8;border-right:0.5px solid #E5E5E0;padding:1.25rem 1rem;flex-shrink:0;display:flex;flex-direction:column;justify-content:space-between;">
+    <div>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:1.75rem;">
+        <div style="width:32px;height:32px;border-radius:8px;background:#EA580C;display:flex;align-items:center;justify-content:center;">
+          <i class="ti ti-map-pin" style="color:#fff;font-size:18px;"></i>
+        </div>
+        <div>
+          <span style="font-size:15px;font-weight:600;color:#0C0C0C;letter-spacing:-0.2px;display:block;">LeadScraper</span>
+          <span style="font-size:10px;font-weight:600;color:#9A3412;background:#FFEDD5;padding:1px 6px;border-radius:4px;">🇮🇳 India Owners</span>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:3px;">
+        <a onclick="switchTab('discover')" id="nav-discover" class="sidebar-item active">
+          <i class="ti ti-target-arrow" style="color:#6B6B66;font-size:16px;"></i><span>Discover India</span>
+        </a>
+        <a onclick="switchTab('leads')" id="nav-leads" class="sidebar-item">
+          <i class="ti ti-list-details" style="color:#6B6B66;font-size:16px;"></i><span>India Leads</span>
+        </a>
+        <a onclick="switchTab('autoscraper')" id="nav-autoscraper" class="sidebar-item">
+          <i class="ti ti-robot" style="color:#6B6B66;font-size:16px;"></i><span>Auto scraper</span>
+        </a>
+        <a onclick="switchTab('settings')" id="nav-settings" class="sidebar-item">
+          <i class="ti ti-settings" style="color:#6B6B66;font-size:16px;"></i><span>Settings</span>
+        </a>
+        <div style="height:1px;background:#E5E5E0;margin:8px 4px;"></div>
+        <a href="/" class="sidebar-item">
+          <i class="ti ti-world" style="color:#378ADD;font-size:16px;"></i><span>Global Dashboard</span>
+        </a>
+      </div>
+    </div>
+
+    <div style="background:#fff;border:0.5px solid #E5E5E0;border-radius:10px;padding:12px;">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+        <span style="font-size:11px;font-weight:600;color:#9A3412;background:#FFEDD5;padding:2px 6px;border-radius:5px;">India Agent</span>
+      </div>
+      <p style="font-size:11px;color:#6B6B66;margin:0;line-height:1.5;">Google Maps & Justdial verified Indian business owners. Phone required; zero IT agencies.</p>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <div style="flex:1;padding:1.5rem 1.75rem;min-width:0;display:flex;flex-direction:column;gap:1.5rem;">
+
+    <!-- Dashboard View -->
+    <div id="view-dashboard" style="display:flex;flex-direction:column;gap:1.5rem;">
+
+      <!-- Top bar -->
+      <div id="section-discover-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h1 id="pageTitle" style="font-size:19px;font-weight:600;color:#0C0C0C;margin:0;letter-spacing:-0.2px;">🇮🇳 India Business Owner Discovery</h1>
+          <p id="pageSubTitle" style="font-size:13px;color:#6B6B66;margin:4px 0 0;">Google Maps & directory leads (India only · Contact number required · IT/software agencies strictly excluded)</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="statusBadge" style="font-size:12px;color:#3B6D11;background:#EAF3DE;padding:5px 12px;border-radius:20px;display:flex;align-items:center;gap:6px;font-weight:500;">
+            <i class="ti ti-circle-filled" style="font-size:8px;"></i>
+            <span id="statusText">Idle</span>
+          </span>
+          <button onclick="downloadExport()" style="background:#378ADD;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <i class="ti ti-download" style="font-size:15px;"></i>CSV Export
+          </button>
+          <button onclick="openClearModal()" title="Permanently clear all India leads from D1" style="background:#fff;color:#A32D2D;border:0.5px solid #F09595;border-radius:8px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+            <i class="ti ti-trash" style="font-size:15px;"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Prompt Bar -->
+      <div id="section-discover-prompt">
+        <div style="border:1px solid #EA580C;border-radius:12px;padding:0.75rem 1rem;display:flex;align-items:flex-start;gap:10px;background:#fff;box-shadow:0 2px 10px rgba(234,88,12,0.08);">
+          <i class="ti ti-map-search" style="color:#EA580C;font-size:18px;margin-top:4px;"></i>
+          <textarea id="aiPromptInput" rows="2" placeholder="Example: manufacturers and distributors in Pune" style="flex:1;border:none;outline:none;font-size:14px;color:#0C0C0C;font-family:inherit;background:transparent;resize:vertical;min-height:36px;line-height:1.5;">manufacturers and distributors in Pune</textarea>
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <button id="btnStartScrape" onclick="startScraping()" style="background:#EA580C;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:flex;align-items:center;gap:6px;">
+              <i class="ti ti-sparkles" style="font-size:15px;"></i>Discover India leads
+            </button>
+            <button id="btnStopScrape" onclick="stopScraping(true)" disabled style="background:#FCEBEB;color:#791F1F;border:0.5px solid #F09595;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer;display:none;">
+              Stop
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Category Chips (Strict Non-IT Indian Target Audiences) -->
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;margin-top:8px;">
+          <span style="color:#6B6B66;font-weight:500;margin-right:2px;">🇮🇳 Target Indian SMBs:</span>
+          <button type="button" onclick="setPrompt(this)" data-prompt="retail stores and showrooms in Mumbai" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Retail (Mumbai)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="manufacturers and distributors in Pune" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Manufacturers (Pune)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="real estate property dealers and builders in Gurugram" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Real Estate (Gurugram)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="healthcare clinics hospitals and diagnostic centres in Bengaluru" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Clinics & Hospitals (Bengaluru)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="schools and coaching centres in Delhi" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Schools & Coaching (Delhi)</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;margin-top:4px;">
+          <span style="color:#6B6B66;font-weight:500;margin-right:2px;">📍 More Indian Sectors:</span>
+          <button type="button" onclick="setPrompt(this)" data-prompt="hotels restaurants and cafes in Jaipur" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Hotels & Restaurants (Jaipur)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="travel agencies and tour operators in Ahmedabad" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Travel Agencies (Ahmedabad)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="logistics transport and packers movers in Chennai" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Logistics & Transport (Chennai)</button>
+          <button type="button" onclick="setPrompt(this)" data-prompt="textile wholesalers and garment exporters in Surat" style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:6px;padding:4px 10px;color:#6B6B66;cursor:pointer;font-size:12px;">Wholesalers (Surat)</button>
+        </div>
+      </div>
+
+      <!-- Metrics Cards -->
+      <div id="section-metrics" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">
+        <div style="background:#F7F9FC;border-radius:10px;padding:14px;border:0.5px solid #E5E5E0;">
+          <div style="font-size:11px;color:#6B6B66;margin-bottom:4px;font-weight:500;">India Businesses</div>
+          <div id="statTotalScraped" style="font-size:20px;font-weight:600;color:#0C0C0C;">0</div>
+        </div>
+        <div style="background:#EAF3DE;border-radius:10px;padding:14px;border:0.5px solid #C0DD9D;">
+          <div style="font-size:11px;color:#3B6D11;margin-bottom:4px;font-weight:500;">Verified Phones (Required)</div>
+          <div id="statValidPhones" style="font-size:20px;font-weight:600;color:#27500A;">0</div>
+        </div>
+        <div style="background:#F7F9FC;border-radius:10px;padding:14px;border:0.5px solid #E5E5E0;">
+          <div style="font-size:11px;color:#6B6B66;margin-bottom:4px;font-weight:500;">Emails (If Listed)</div>
+          <div id="statValidEmails" style="font-size:20px;font-weight:600;color:#0C0C0C;">0</div>
+        </div>
+        <div style="background:#FCEBEB;border-radius:10px;padding:14px;border:0.5px solid #F09595;">
+          <div style="font-size:11px;color:#A32D2D;margin-bottom:4px;font-weight:500;">No Website (Hot Prospect)</div>
+          <div id="statNoWebsite" style="font-size:20px;font-weight:600;color:#791F1F;">0</div>
+        </div>
+      </div>
+
+      <!-- Live Terminal Stream -->
+      <div id="section-terminal" style="border:0.5px solid #E5E5E0;border-radius:10px;background:#FAFAF8;overflow:hidden;">
+        <div style="padding:8px 14px;border-bottom:0.5px solid #E5E5E0;display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:12px;font-weight:500;color:#6B6B66;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-terminal" style="color:#EA580C;font-size:14px;"></i>Live India Agent Stream
+          </span>
+          <span id="logStatusText" style="font-size:11px;color:#6B6B66;">Ready for Google Maps & Directory Extraction...</span>
+        </div>
+        <div id="terminalLog" style="height:75px;overflow-y:auto;padding:8px 14px;font-family:monospace;font-size:11px;color:#4A4A46;line-height:1.6;">
+          <div>[System] Enter an Indian industry + city above and click <strong>Discover India leads</strong>. IT/software companies are strictly filtered out.</div>
+        </div>
+      </div>
+
+      <!-- Live Results Table -->
+      <div id="section-leads" style="border:0.5px solid #E5E5E0;border-radius:12px;overflow:hidden;background:#fff;">
+        <div style="padding:11px 16px;border-bottom:0.5px solid #E5E5E0;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-size:13px;font-weight:500;color:#0C0C0C;display:flex;align-items:center;gap:6px;">
+            <i class="ti ti-list-details" style="color:#EA580C;font-size:16px;"></i>India Business Owners (D1: india_leads)
+          </span>
+          <input type="text" id="tableSearch" onkeyup="filterTable()" placeholder="Search business, phone, city..." style="border:0.5px solid #E5E5E0;border-radius:6px;padding:5px 10px;font-size:12px;outline:none;width:210px;">
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table style="width:100%;font-size:12px;border-collapse:collapse;">
+            <thead>
+              <tr style="color:#6B6B66;text-align:left;background:#FAFAF8;border-bottom:0.5px solid #E5E5E0;">
+                <th style="padding:8px 16px;font-weight:400;">Business & Owner</th>
+                <th style="padding:8px;font-weight:400;">Contact Number</th>
+                <th style="padding:8px;font-weight:400;">Email</th>
+                <th style="padding:8px;font-weight:400;">City / State & Address</th>
+                <th style="padding:8px;font-weight:400;">Source & Web</th>
+                <th style="padding:8px 16px;font-weight:400;">Profile URL</th>
+              </tr>
+            </thead>
+            <tbody id="leadTableBody">
+              <tr id="emptyRow">
+                <td colspan="6" style="text-align:center;padding:30px;color:#6B6B66;">
+                  No India leads saved yet. Click <strong>Discover India leads</strong> to start collecting Google Maps & directory contacts.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Auto Scraper Card -->
+      <div id="section-bottom-grid" style="display:grid;grid-template-columns:1fr;gap:14px;">
+        <div id="section-autoscraper" style="border:0.5px solid #E5E5E0;border-radius:12px;padding:1.25rem 1.4rem;background:#fff;display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+              <span style="font-size:14px;font-weight:600;color:#0C0C0C;display:flex;align-items:center;gap:8px;">
+                <i class="ti ti-robot" style="color:#EA580C;font-size:18px;"></i>India Auto Scraper (Daily Rotation)
+              </span>
+              <span id="autoScraperBadge" style="font-size:11px;color:#791F1F;background:#FCEBEB;padding:3px 10px;border-radius:20px;font-weight:500;">Paused</span>
+            </div>
+            <div style="background:#FAFAF8;border:0.5px solid #E5E5E0;border-radius:8px;padding:10px 14px;margin-bottom:14px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                <span id="autoScrapeProgressText" style="font-size:12px;color:#6B6B66;font-weight:500;">0 / 50 leads · India Cities</span>
+                <span style="font-size:11px;color:#EA580C;font-weight:600;">Google Maps + Directories</span>
+              </div>
+              <div style="height:6px;background:#EDEDE8;border-radius:4px;overflow:hidden;">
+                <div id="autoScrapeProgressBar" style="width:0%;height:100%;background:#EA580C;transition:width 0.4s ease;"></div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <button onclick="triggerAutoScrapeNow()" id="btnTriggerAutoNow" style="background:#EA580C;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:6px;">
+              <i class="ti ti-play" style="font-size:14px;"></i>Run India Batch Now
+            </button>
+            <button onclick="toggleAutoScraper()" id="btnToggleAutoScraper" style="background:#FAFAF8;color:#6B6B66;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 14px;font-size:12px;font-weight:500;cursor:pointer;">
+              <span id="toggleAutoText">Enable Daily India Scraper</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Settings View -->
+    <div id="view-settings" style="display:none;flex-direction:column;gap:1.5rem;">
+      <div>
+        <h1 style="font-size:19px;font-weight:600;color:#0C0C0C;margin:0;">India Agent Settings</h1>
+        <p style="font-size:13px;color:#6B6B66;margin:4px 0 0;">Configure daily scheduled target & query for Indian business owner leads</p>
+      </div>
+      <div style="background:#fff;border:0.5px solid #E5E5E0;border-radius:12px;padding:1.5rem;display:flex;flex-direction:column;gap:16px;max-width:720px;">
+        <div>
+          <label style="font-size:12px;font-weight:500;color:#0C0C0C;display:block;margin-bottom:6px;">Daily Schedule Query (India)</label>
+          <input type="text" id="settingScheduleQuery" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:10px 12px;font-size:13px;">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div>
+            <label style="font-size:12px;font-weight:500;color:#0C0C0C;display:block;margin-bottom:6px;">Daily Run Time (UTC HH:MM)</label>
+            <input type="time" id="settingScheduleTime" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:10px 12px;font-size:13px;">
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:500;color:#0C0C0C;display:block;margin-bottom:6px;">Daily Target Leads</label>
+            <input type="number" id="settingDailyTarget" min="1" max="200" value="50" style="width:100%;border:0.5px solid #E5E5E0;border-radius:8px;padding:10px 12px;font-size:13px;">
+          </div>
+        </div>
+        <div>
+          <button onclick="saveIndiaSettings()" style="background:#EA580C;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:500;cursor:pointer;">Save India Settings</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toastContainer" class="toast-container"></div>
+
+<!-- Clear Confirmation Modal -->
+<div id="confirmClearModal" style="display:none;position:fixed;inset:0;background:rgba(12,12,12,0.5);z-index:10000;align-items:center;justify-content:center;padding:16px;">
+  <div style="background:#fff;border-radius:14px;max-width:420px;width:100%;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,0.18);">
+    <div style="font-size:16px;font-weight:600;color:#0C0C0C;margin-bottom:8px;">Delete All India Leads?</div>
+    <p style="font-size:13px;color:#6B6B66;margin:0 0 20px;line-height:1.5;">This will permanently erase all records inside the <code>india_leads</code> table in Cloudflare D1. Global leads will not be affected.</p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button onclick="closeClearModal()" style="background:#FAFAF8;color:#0C0C0C;border:0.5px solid #E5E5E0;border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;">Cancel</button>
+      <button onclick="executePermanentClear()" id="btnConfirmDelete" style="background:#A32D2D;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:500;cursor:pointer;">Delete Permanently</button>
+    </div>
+  </div>
+</div>
+
+<script>
+    const API_BASE = (() => {
+        if (typeof window.LEAD_SCRAPER_API === 'string' && window.LEAD_SCRAPER_API) {
+            return window.LEAD_SCRAPER_API.replace(/\/$/, '');
+        }
+        const host = window.location.hostname;
+        if (host === 'localhost' || host === '127.0.0.1') {
+            if (window.location.port && window.location.port !== '8000') {
+                return 'http://127.0.0.1:8000';
+            }
+            return '';
+        }
+        if (host.includes('pages.dev') || host.includes('workers.dev')) {
+            return (window.LEAD_SCRAPER_API || 'https://lead-crapper.onrender.com').replace(/\/$/, '');
+        }
+        return '';
+    })();
+
+    let eventSource = null;
+    let scrapedCount = 0;
+    let validPhones = 0;
+    let validEmails = 0;
+    let noWebsiteCount = 0;
+    let isUserStopped = false;
+    let scrapeTargetGoal = 50;
+
+    function setPrompt(arg) {
+        const val = typeof arg === 'string' ? arg : (arg.getAttribute('data-prompt') || arg.innerText || '');
+        const inp = document.getElementById('aiPromptInput');
+        if (inp) {
+            inp.value = val.trim();
+            inp.focus();
+        }
+    }
+
+    function switchTab(tabName) {
+        document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+        const navEl = document.getElementById(`nav-${tabName}`);
+        if (navEl) navEl.classList.add('active');
+
+        const viewDashboard = document.getElementById('view-dashboard');
+        const viewSettings = document.getElementById('view-settings');
+        const secPrompt = document.getElementById('section-discover-prompt');
+        const secMetrics = document.getElementById('section-metrics');
+        const secTerminal = document.getElementById('section-terminal');
+        const secLeads = document.getElementById('section-leads');
+        const secBottom = document.getElementById('section-bottom-grid');
+
+        if (tabName === 'settings') {
+            viewDashboard.style.display = 'none';
+            viewSettings.style.display = 'flex';
+            loadIndiaSettingsUI();
+            return;
+        }
+        viewSettings.style.display = 'none';
+        viewDashboard.style.display = 'flex';
+
+        if (tabName === 'discover') {
+            secPrompt.style.display = 'block';
+            secMetrics.style.display = 'grid';
+            secTerminal.style.display = 'block';
+            secLeads.style.display = 'block';
+            secBottom.style.display = 'grid';
+        } else if (tabName === 'leads') {
+            secPrompt.style.display = 'none';
+            secMetrics.style.display = 'grid';
+            secTerminal.style.display = 'none';
+            secLeads.style.display = 'block';
+            secBottom.style.display = 'none';
+            fetchAllIndiaLeads();
+        } else if (tabName === 'autoscraper') {
+            secPrompt.style.display = 'none';
+            secMetrics.style.display = 'none';
+            secTerminal.style.display = 'block';
+            secLeads.style.display = 'none';
+            secBottom.style.display = 'grid';
+            refreshAutoScraperStatus();
+        }
+    }
+
+    function renderLeadRow(lead) {
+        const ownerHtml = lead.owner_name
+            ? `<div style="font-size:11px;color:#185FA5;font-weight:500;margin-top:2px;">Owner: ${escapeHtml(lead.owner_name)}</div>`
+            : '';
+        const catHtml = lead.business_category
+            ? `<span style="display:inline-block;margin-top:3px;font-size:10px;background:#F4F4F0;color:#4A4A46;padding:2px 6px;border-radius:4px;">${escapeHtml(lead.business_category)}</span>`
+            : '';
+        const cityState = [lead.city, lead.state].filter(Boolean).join(', ');
+        const hasWebsite = lead.website && lead.website.startsWith('http');
+        const webHtml = hasWebsite
+            ? `<a href="${escapeHtml(lead.website)}" target="_blank" style="color:#185FA5;background:#E6F1FB;padding:3px 7px;border-radius:5px;font-size:10px;text-decoration:none;display:inline-block;margin-top:3px;">Website</a>`
+            : `<span style="background:#FCEBEB;color:#791F1F;padding:3px 7px;border-radius:5px;font-size:10px;display:inline-block;margin-top:3px;">No Website</span>`;
+
+        const platColor = (lead.source_platform || '').includes('Maps')
+            ? 'background:#EAF3DE;color:#27500A;'
+            : 'background:#FFEDD5;color:#9A3412;';
+
+        return `
+          <tr style="border-bottom:0.5px solid #E5E5E0;">
+            <td style="padding:10px 16px;font-weight:600;color:#0C0C0C;">
+              ${escapeHtml(lead.business_name || 'N/A')}
+              ${ownerHtml}
+              <div>${catHtml}</div>
+            </td>
+            <td style="padding:10px;font-weight:600;color:#27500A;">
+              <a href="tel:${escapeHtml((lead.contact_number || '').replace(/\s+/g, ''))}" style="color:#27500A;text-decoration:none;">${escapeHtml(lead.contact_number || '-')}</a>
+            </td>
+            <td style="padding:10px;color:#185FA5;">${lead.email ? escapeHtml(lead.email) : '<span style="color:#A0A09C;">-</span>'}</td>
+            <td style="padding:10px;color:#4A4A46;max-width:240px;">
+              <div style="font-weight:500;color:#0C0C0C;">${escapeHtml(cityState || 'India')}</div>
+              <div style="font-size:11px;color:#6B6B66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(lead.address || '')}">${escapeHtml(lead.address || '')}</div>
+            </td>
+            <td style="padding:10px;">
+              <span style="${platColor}padding:3px 8px;border-radius:5px;font-size:10px;font-weight:600;display:inline-block;">${escapeHtml(lead.source_platform || 'Google Maps')}</span>
+              <div>${webHtml}</div>
+            </td>
+            <td style="padding:10px 16px;">
+              <a href="${escapeHtml(lead.source_url)}" target="_blank" style="background:#FAFAF8;color:#0C0C0C;border:0.5px solid #E5E5E0;border-radius:6px;padding:6px 10px;font-size:11px;font-weight:500;text-decoration:none;display:inline-flex;align-items:center;gap:4px;">
+                <i class="ti ti-external-link" style="font-size:13px;"></i>View Source
+              </a>
+            </td>
+          </tr>
+        `;
+    }
+
+    async function fetchAllIndiaLeads() {
+        try {
+            const resp = await fetch(API_BASE + '/api/india/leads');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const leads = data.leads || [];
+            const tbody = document.getElementById('leadTableBody');
+            if (!tbody) return;
+
+            if (leads.length === 0) {
+                if (tbody.querySelectorAll('tr:not(#emptyRow)').length > 0) return;
+                tbody.innerHTML = `<tr id="emptyRow"><td colspan="6" style="text-align:center;padding:30px;color:#6B6B66;">No India leads saved yet. Click <strong>Discover India leads</strong> to start collecting Google Maps & directory contacts.</td></tr>`;
+                scrapedCount = 0; validPhones = 0; validEmails = 0; noWebsiteCount = 0;
+                updateStats();
+                return;
+            }
+
+            let html = '';
+            let pCnt = 0, eCnt = 0, nwCnt = 0;
+            leads.forEach(l => {
+                if (l.contact_number) pCnt++;
+                if (l.email) eCnt++;
+                if (!l.website || !l.website.startsWith('http')) nwCnt++;
+                html += renderLeadRow(l);
+            });
+            tbody.innerHTML = html;
+            scrapedCount = leads.length;
+            validPhones = pCnt;
+            validEmails = eCnt;
+            noWebsiteCount = nwCnt;
+            updateStats();
+        } catch (e) {}
+    }
+
+    function appendLeadRow(data) {
+        scrapedCount++;
+        if (data.contact_number) validPhones++;
+        if (data.email) validEmails++;
+        if (!data.website || !data.website.startsWith('http')) noWebsiteCount++;
+        updateStats();
+
+        const tbody = document.getElementById('leadTableBody');
+        const emptyRow = document.getElementById('emptyRow');
+        if (emptyRow) emptyRow.remove();
+
+        const temp = document.createElement('tbody');
+        temp.innerHTML = renderLeadRow(data);
+        if (temp.firstElementChild) {
+            tbody.insertBefore(temp.firstElementChild, tbody.firstChild);
+        }
+    }
+
+    function updateStats() {
+        document.getElementById('statTotalScraped').innerText = scrapedCount;
+        document.getElementById('statValidPhones').innerText = validPhones;
+        document.getElementById('statValidEmails').innerText = validEmails;
+        document.getElementById('statNoWebsite').innerText = noWebsiteCount;
+    }
+
+    function startScraping() {
+        const promptText = (document.getElementById('aiPromptInput')?.value || '').trim();
+        if (!promptText) {
+            showToast('Enter an Indian industry & city prompt first.', 'warning', 'Prompt Required');
+            return;
+        }
+        isUserStopped = false;
+        scrapeTargetGoal = 50;
+
+        document.getElementById('btnStartScrape').disabled = true;
+        document.getElementById('btnStartScrape').style.opacity = '0.6';
+        document.getElementById('btnStopScrape').style.display = 'inline-block';
+        document.getElementById('btnStopScrape').disabled = false;
+
+        const badge = document.getElementById('statusBadge');
+        badge.style.background = '#FFEDD5';
+        badge.style.color = '#9A3412';
+        document.getElementById('statusText').innerText = `Scraping India (0/${scrapeTargetGoal})`;
+
+        let sessionSaved = 0;
+        if (eventSource) { eventSource.close(); eventSource = null; }
+        const streamUrl = `${API_BASE}/api/india/scrape/stream?prompt=${encodeURIComponent(promptText)}&target_count=${scrapeTargetGoal}`;
+        eventSource = new EventSource(streamUrl);
+        logMessage(`[System] Starting India Business Owner Agent for: "${promptText}"...`);
+
+        eventSource.onmessage = function(event) {
+            try {
+                const payload = JSON.parse(event.data);
+                if (payload.type === 'log') {
+                    logMessage(`[Agent] ${payload.message}`);
+                } else if (payload.type === 'lead') {
+                    sessionSaved++;
+                    appendLeadRow(payload.data);
+                    logMessage(`[Saved to D1] ${payload.message}`);
+                    document.getElementById('statusText').innerText = `Scraping India (${sessionSaved}/${scrapeTargetGoal})`;
+                } else if (payload.type === 'done') {
+                    logMessage(`[Done] ${payload.message}`);
+                    stopScraping(false);
+                } else if (payload.type === 'error') {
+                    logMessage(`[Error] ${payload.message}`);
+                    stopScraping(false);
+                }
+            } catch (e) {}
+        };
+        eventSource.onerror = function() {
+            stopScraping(false);
+        };
+    }
+
+    function stopScraping(userInitiated = false) {
+        if (userInitiated) isUserStopped = true;
+        fetch(API_BASE + '/api/india/scrape/stop', { method: 'POST' }).catch(() => {});
+        if (eventSource) { eventSource.close(); eventSource = null; }
+        document.getElementById('btnStartScrape').disabled = false;
+        document.getElementById('btnStartScrape').style.opacity = '1';
+        document.getElementById('btnStopScrape').style.display = 'none';
+        const badge = document.getElementById('statusBadge');
+        badge.style.background = '#EAF3DE';
+        badge.style.color = '#3B6D11';
+        document.getElementById('statusText').innerText = 'Idle';
+        logMessage(userInitiated ? '[System] India scrape stopped by user.' : '[System] India scrape session finished.');
+        fetchAllIndiaLeads();
+        refreshAutoScraperStatus();
+    }
+
+    function logMessage(msg) {
+        const terminal = document.getElementById('terminalLog');
+        const div = document.createElement('div');
+        div.innerText = msg;
+        terminal.appendChild(div);
+        terminal.scrollTop = terminal.scrollHeight;
+        document.getElementById('logStatusText').innerText = msg;
+    }
+
+    function filterTable() {
+        const q = (document.getElementById('tableSearch')?.value || '').toLowerCase();
+        document.querySelectorAll('#leadTableBody tr').forEach(r => {
+            if (r.id === 'emptyRow') return;
+            r.style.display = r.innerText.toLowerCase().includes(q) ? '' : 'none';
+        });
+    }
+
+    function downloadExport() {
+        window.location.href = API_BASE + '/api/india/download/csv';
+    }
+
+    function openClearModal() {
+        document.getElementById('confirmClearModal').style.display = 'flex';
+    }
+    function closeClearModal() {
+        document.getElementById('confirmClearModal').style.display = 'none';
+    }
+    async function executePermanentClear() {
+        try {
+            const res = await fetch(API_BASE + '/api/india/clear?confirm=true', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ confirm: true }),
+            });
+            if (!res.ok) throw new Error('Failed to clear India leads');
+            document.getElementById('leadTableBody').innerHTML = '';
+            fetchAllIndiaLeads();
+            showToast('Cleared all records from india_leads.', 'success', 'Cleared');
+        } catch (e) {
+            showToast(e.message || 'Clear failed', 'error', 'Error');
+        } finally {
+            closeClearModal();
+        }
+    }
+
+    async function refreshAutoScraperStatus() {
+        try {
+            const res = await fetch(API_BASE + '/api/india/auto-scrape/status');
+            if (!res.ok) return;
+            const data = await res.json();
+            const badge = document.getElementById('autoScraperBadge');
+            const toggleText = document.getElementById('toggleAutoText');
+            const progressText = document.getElementById('autoScrapeProgressText');
+            const progressBar = document.getElementById('autoScrapeProgressBar');
+            const triggerBtn = document.getElementById('btnTriggerAutoNow');
+
+            if (data.enabled) {
+                badge.style.background = '#EAF3DE';
+                badge.style.color = '#3B6D11';
+                badge.innerText = data.is_running ? 'Running' : 'Active';
+                toggleText.innerText = 'Pause India Auto Scraper';
+            } else {
+                badge.style.background = '#FCEBEB';
+                badge.style.color = '#791F1F';
+                badge.innerText = 'Paused';
+                toggleText.innerText = 'Enable Daily India Scraper';
+            }
+            const cnt = data.today_collected || 0;
+            const target = data.target_goal || 50;
+            const pct = Math.min(100, Math.round((cnt / target) * 100));
+            progressText.innerText = `${cnt} / ${target} leads · ${data.current_city || 'India Rotation'}`;
+            progressBar.style.width = `${pct}%`;
+            if (triggerBtn) triggerBtn.disabled = data.is_running;
+        } catch (e) {}
+    }
+
+    async function toggleAutoScraper() {
+        try {
+            await fetch(API_BASE + '/api/india/auto-scrape/toggle', { method: 'POST' });
+            refreshAutoScraperStatus();
+            showToast('India auto scraper schedule updated.', 'success', 'Auto Scraper');
+        } catch (e) {
+            showToast('Failed to update auto scraper.', 'error', 'Error');
+        }
+    }
+
+    async function triggerAutoScrapeNow() {
+        try {
+            const res = await fetch(API_BASE + '/api/india/auto-scrape/trigger-now', { method: 'POST' });
+            const data = await res.json();
+            showToast(data.message || 'India batch triggered.', 'success', 'Started');
+            refreshAutoScraperStatus();
+        } catch (e) {
+            showToast('Failed to trigger India batch.', 'error', 'Error');
+        }
+    }
+
+    async function loadIndiaSettingsUI() {
+        try {
+            const res = await fetch(API_BASE + '/api/india/settings');
+            if (!res.ok) return;
+            const d = await res.json();
+            document.getElementById('settingScheduleQuery').value = d.schedule_query || '';
+            document.getElementById('settingScheduleTime').value = d.schedule_time || '10:00';
+            document.getElementById('settingDailyTarget').value = d.daily_target || 50;
+        } catch (e) {}
+    }
+
+    async function saveIndiaSettings() {
+        try {
+            const payload = {
+                schedule_query: document.getElementById('settingScheduleQuery').value,
+                schedule_time: document.getElementById('settingScheduleTime').value,
+                daily_target: parseInt(document.getElementById('settingDailyTarget').value, 10) || 50,
+            };
+            await fetch(API_BASE + '/api/india/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            showToast('India agent settings saved.', 'success', 'Saved');
+            refreshAutoScraperStatus();
+        } catch (e) {
+            showToast('Failed to save settings.', 'error', 'Error');
+        }
+    }
+
+    function showToast(msg, type = 'info', title = '') {
+        const container = document.getElementById('toastContainer');
+        const toast = document.createElement('div');
+        toast.className = 'toast';
+        toast.style.borderLeftColor = type === 'error' ? '#A32D2D' : (type === 'warning' ? '#854D0E' : '#3B6D11');
+        toast.innerHTML = `
+            <div style="display:flex;justify-content:space-between;gap:10px;">
+                <div>
+                    <div style="font-size:13px;font-weight:600;color:#0C0C0C;">${escapeHtml(title || 'Notice')}</div>
+                    <div style="font-size:12px;color:#6B6B66;margin-top:2px;">${escapeHtml(msg)}</div>
+                </div>
+                <button onclick="this.closest('.toast').remove()" style="background:none;border:none;color:#6B6B66;cursor:pointer;"><i class="ti ti-x"></i></button>
+            </div>
+        `;
+        container.appendChild(toast);
+        setTimeout(() => toast.remove(), 6000);
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    fetchAllIndiaLeads();
+    refreshAutoScraperStatus();
+    setInterval(refreshAutoScraperStatus, 10000);
+</script>
+</body>
+</html>

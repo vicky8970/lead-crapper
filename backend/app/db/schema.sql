@@ -86,6 +86,33 @@ CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_campaigns_email ON email_campaigns(lead_email);
 CREATE INDEX IF NOT EXISTS idx_suppression_email ON suppression_list(email);
 
+-- Dedicated table for India-focused Business Owner Lead Scraping Agent (/india)
+CREATE TABLE IF NOT EXISTS india_leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    business_name TEXT NOT NULL,
+    owner_name TEXT DEFAULT '',
+    business_category TEXT DEFAULT '',
+    contact_number TEXT NOT NULL UNIQUE,
+    email TEXT DEFAULT '',
+    address TEXT DEFAULT '',
+    city TEXT DEFAULT '',
+    state TEXT DEFAULT '',
+    source_platform TEXT DEFAULT 'Google Maps',
+    source_url TEXT NOT NULL,
+    website TEXT DEFAULT '',
+    need_score INTEGER DEFAULT 0,
+    need_tags TEXT DEFAULT '',
+    verification_notes TEXT DEFAULT '',
+    source_prompt TEXT DEFAULT '',
+    raw_json TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_india_leads_created ON india_leads(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_india_leads_city ON india_leads(city);
+CREATE INDEX IF NOT EXISTS idx_india_leads_category ON india_leads(business_category);
+CREATE INDEX IF NOT EXISTS idx_india_leads_score ON india_leads(need_score DESC);
+
 INSERT OR IGNORE INTO settings (key, value) VALUES ('schedule_enabled', 'true');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('schedule_time', '09:00');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('schedule_query', 'small businesses with outdated websites needing web development');
@@ -96,3 +123,9 @@ INSERT OR IGNORE INTO settings (key, value) VALUES ('last_run_key', '');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('last_run_date', '');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('sender_email', 'reply@zuxxis.in');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('geo_priority', 'global');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('india_schedule_enabled', 'false');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('india_schedule_time', '10:00');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('india_schedule_query', 'retailers, manufacturers, clinics, hotels and property dealers in India');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('india_daily_target', '50');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('india_last_run_key', '');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('india_last_run_date', '');

@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 
 from app.config import get_settings
 from app.db import get_db
-from app.db.repository import load_settings, save_settings
+from app.db.repository import load_india_settings, load_settings, save_settings
+from app.services.india_agent import run_autonomous_india_scrape_job
 from app.services.scraper import run_autonomous_scrape_job
 
 logger = logging.getLogger("scrape_scheduler")
@@ -68,6 +69,27 @@ async def _loop() -> None:
                         logger.warning("scrape_scheduler error: %s", exc)
                     finally:
                         _is_running = False
+
+            # India Business Owner daily scheduled scrape (when enabled)
+            india_cfg = await load_india_settings(db)
+            if india_cfg.get("schedule_enabled"):
+                now = datetime.now(timezone.utc)
+                try:
+                    ish, ism = map(int, (india_cfg.get("schedule_time") or "10:00").split(":"))
+                except Exception:
+                    ish, ism = 10, 0
+                idue = now.hour == ish and ism <= now.minute < ism + 5
+                irun_key = f"{now.date().isoformat()}_{india_cfg.get('schedule_time') or '10:00'}"
+                if idue and india_cfg.get("last_run_key") != irun_key:
+                    try:
+                        await run_autonomous_india_scrape_job(
+                            db,
+                            india_cfg["schedule_query"],
+                            india_cfg["daily_target"],
+                            settings,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("india_scrape_scheduler error: %s", exc)
         except Exception as exc:  # noqa: BLE001
             logger.warning("scrape_scheduler loop error: %s", exc)
         try:

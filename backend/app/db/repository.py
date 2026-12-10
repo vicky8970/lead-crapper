@@ -498,3 +498,240 @@ async def unsent_leads(
         """,
         [min_need_score, limit],
     )
+
+
+# ── India Business Owner Leads (india_leads table) ───────────────────────────
+
+
+def _phone_dedup_key(phone: str) -> str:
+    digits = "".join(c for c in (phone or "") if c.isdigit())
+    if not digits:
+        return ""
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    return digits
+
+
+class IndiaDedupSets:
+    def __init__(self) -> None:
+        self.phones: set[str] = set()
+        self.emails: set[str] = set()
+        self.urls: set[str] = set()
+        self.business_cities: set[tuple[str, str]] = set()
+
+
+async def load_india_dedup_sets(db: Database) -> IndiaDedupSets:
+    sets = IndiaDedupSets()
+    rows = await db.fetch_all(
+        "SELECT business_name, contact_number, email, city, source_url FROM india_leads"
+    )
+    for row in rows:
+        pk = _phone_dedup_key(row.get("contact_number") or "")
+        if len(pk) >= 10:
+            sets.phones.add(pk)
+        email = (row.get("email") or "").lower().strip()
+        if email:
+            sets.emails.add(email)
+        url = (row.get("source_url") or "").strip().lower()
+        if url:
+            sets.urls.add(url)
+        bname = (row.get("business_name") or "").strip().lower()
+        city = (row.get("city") or "").strip().lower()
+        if bname and not is_junk_company_name(bname):
+            sets.business_cities.add((bname, city))
+    return sets
+
+
+def is_duplicate_india_lead(row: dict[str, Any], sets: IndiaDedupSets) -> bool:
+    pk = _phone_dedup_key(row.get("contact_number") or "")
+    if len(pk) >= 10 and pk in sets.phones:
+        return True
+    email = (row.get("email") or "").lower().strip()
+    if email and email in sets.emails:
+        return True
+    url = (row.get("source_url") or "").strip().lower()
+    if url and url in sets.urls:
+        return True
+    bname = (row.get("business_name") or "").strip().lower()
+    city = (row.get("city") or "").strip().lower()
+    if bname and (bname, city) in sets.business_cities:
+        return True
+    return False
+
+
+def register_seen_india_lead(row: dict[str, Any], sets: IndiaDedupSets) -> None:
+    pk = _phone_dedup_key(row.get("contact_number") or "")
+    if len(pk) >= 10:
+        sets.phones.add(pk)
+    email = (row.get("email") or "").lower().strip()
+    if email:
+        sets.emails.add(email)
+    url = (row.get("source_url") or "").strip().lower()
+    if url:
+        sets.urls.add(url)
+    bname = (row.get("business_name") or "").strip().lower()
+    city = (row.get("city") or "").strip().lower()
+    if bname and not is_junk_company_name(bname):
+        sets.business_cities.add((bname, city))
+
+
+async def insert_india_lead(db: Database, lead: dict[str, Any]) -> int | None:
+    bname = (lead.get("business_name") or "").strip()
+    phone = (lead.get("contact_number") or "").strip()
+    source_url = (lead.get("source_url") or "").strip()
+    if not bname or not phone or not source_url:
+        return None
+
+    need_tags = lead.get("need_tags") or ""
+    if isinstance(need_tags, list):
+        need_tags = ",".join(need_tags)
+
+    raw = lead.get("raw_json") or ""
+    if isinstance(raw, (dict, list)):
+        raw = json.dumps(raw)
+
+    result = await db.execute(
+        """
+        INSERT OR IGNORE INTO india_leads (
+            business_name, owner_name, business_category, contact_number,
+            email, address, city, state, source_platform, source_url,
+            website, need_score, need_tags, verification_notes,
+            source_prompt, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            bname,
+            (lead.get("owner_name") or "").strip(),
+            (lead.get("business_category") or "").strip(),
+            phone,
+            (lead.get("email") or "").strip(),
+            (lead.get("address") or "").strip(),
+            (lead.get("city") or "").strip(),
+            (lead.get("state") or "").strip(),
+            (lead.get("source_platform") or "Google Maps").strip(),
+            source_url,
+            (lead.get("website") or "").strip(),
+            int(lead.get("need_score") or 0),
+            need_tags,
+            (lead.get("verification_notes") or "").strip(),
+            (lead.get("source_prompt") or "").strip(),
+            raw[:8000],
+        ],
+    )
+    if (result.get("changes") or 0) == 0:
+        return None
+    return result.get("last_row_id")
+
+
+async def search_india_leads(db: Database, query: str = "", limit: int = 500) -> list[dict[str, Any]]:
+    if query.strip():
+        term = f"%{query.strip()}%"
+        return await db.fetch_all(
+            """
+            SELECT * FROM india_leads
+            WHERE business_name LIKE ? OR owner_name LIKE ? OR business_category LIKE ?
+               OR contact_number LIKE ? OR email LIKE ? OR city LIKE ? OR state LIKE ?
+               OR address LIKE ? OR source_platform LIKE ?
+            ORDER BY need_score DESC, created_at DESC
+            LIMIT ?
+            """,
+            [term, term, term, term, term, term, term, term, term, limit],
+        )
+    return await db.fetch_all(
+        "SELECT * FROM india_leads ORDER BY need_score DESC, created_at DESC LIMIT ?",
+        [limit],
+    )
+
+
+async def get_india_lead_metrics(db: Database) -> dict[str, Any]:
+    total = await db.fetch_one("SELECT COUNT(*) AS c FROM india_leads")
+    with_phone = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM india_leads WHERE contact_number IS NOT NULL AND contact_number != ''"
+    )
+    with_email = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM india_leads WHERE email IS NOT NULL AND email != ''"
+    )
+    no_web = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM india_leads WHERE website IS NULL OR website = ''"
+    )
+    with_owner = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM india_leads WHERE owner_name IS NOT NULL AND owner_name != ''"
+    )
+    return {
+        "total_leads": (total or {}).get("c", 0),
+        "with_phone": (with_phone or {}).get("c", 0),
+        "with_email": (with_email or {}).get("c", 0),
+        "no_website": (no_web or {}).get("c", 0),
+        "with_owner": (with_owner or {}).get("c", 0),
+    }
+
+
+async def clear_all_india_leads(db: Database) -> dict[str, Any]:
+    res = await db.execute("DELETE FROM india_leads")
+    return {"deleted_india_leads": res.get("changes", 0)}
+
+
+async def generate_india_leads_csv(db: Database) -> str:
+    leads = await search_india_leads(db, "", limit=5000)
+    fields = [
+        "id",
+        "business_name",
+        "owner_name",
+        "business_category",
+        "contact_number",
+        "email",
+        "address",
+        "city",
+        "state",
+        "source_platform",
+        "source_url",
+        "website",
+        "need_score",
+        "need_tags",
+        "created_at",
+    ]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    for row in leads:
+        writer.writerow({k: row.get(k, "") for k in fields})
+    return buf.getvalue()
+
+
+async def load_india_settings(db: Database) -> dict[str, Any]:
+    rows = await db.fetch_all("SELECT key, value FROM settings WHERE key LIKE 'india_%'")
+    data = {r["key"]: r["value"] for r in rows}
+    return {
+        "schedule_enabled": str(data.get("india_schedule_enabled", "false")).lower() == "true",
+        "schedule_time": data.get("india_schedule_time", "10:00"),
+        "schedule_query": data.get(
+            "india_schedule_query",
+            "retailers, manufacturers, clinics, hotels and property dealers in India",
+        ),
+        "daily_target": int(data.get("india_daily_target", "50") or 50),
+        "last_run_key": data.get("india_last_run_key", ""),
+        "last_run_date": data.get("india_last_run_date", ""),
+    }
+
+
+async def save_india_settings(db: Database, payload: dict[str, Any]) -> None:
+    mapping = {
+        "india_schedule_enabled": str(bool(payload.get("schedule_enabled", False))).lower(),
+        "india_schedule_time": str(payload.get("schedule_time", "10:00")),
+        "india_schedule_query": str(
+            payload.get(
+                "schedule_query",
+                "retailers, manufacturers, clinics, hotels and property dealers in India",
+            )
+        ),
+        "india_daily_target": str(int(payload.get("daily_target", 50) or 50)),
+        "india_last_run_key": str(payload.get("last_run_key", "")),
+        "india_last_run_date": str(payload.get("last_run_date", "")),
+    }
+    for key, value in mapping.items():
+        await db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            [key, value],
+        )

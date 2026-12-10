@@ -72,6 +72,13 @@ def create_app() -> FastAPI:
         async def spa_index():
             return FileResponse(public_dir / "index.html")
 
+        @app.get("/india")
+        @app.get("/india/")
+        @app.get("/india.html")
+        async def spa_india():
+            india_file = public_dir / "india.html"
+            return FileResponse(india_file if india_file.exists() else public_dir / "index.html")
+
         @app.get("/email_template.html")
         async def email_template():
             return FileResponse(public_dir / "email_template.html")
